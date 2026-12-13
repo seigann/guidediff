@@ -1,0 +1,110 @@
+import React, { useMemo } from 'react';
+import type { DiffFileSummary } from '../../shared/types.js';
+
+interface DiffMinimapProps {
+  files: DiffFileSummary[];
+  activeFileId: string | null;
+  scrollFraction: number;
+  viewportFraction: number;
+  onJumpToFile: (fileId: string) => void;
+  onScrub: (fraction: number) => void;
+}
+
+export const DiffMinimap: React.FC<DiffMinimapProps> = ({
+  files,
+  activeFileId,
+  scrollFraction,
+  viewportFraction,
+  onJumpToFile,
+  onScrub,
+}) => {
+  const segments = useMemo(() => {
+    const weights = files.map((f) => Math.max(4, f.additions + f.deletions));
+    const total = weights.reduce((s, w) => s + w, 0) || 1;
+    let offset = 0;
+
+    return files.map((f, idx) => {
+      const w = weights[idx];
+      const topPct = (offset / total) * 100;
+      const heightPct = Math.max(0.45, (w / total) * 100);
+      offset += w;
+      const totalDelta = f.additions + f.deletions;
+      const addRatio = totalDelta > 0 ? f.additions / totalDelta : 0;
+      const delRatio = totalDelta > 0 ? f.deletions / totalDelta : 0;
+      return {
+        file: f,
+        topPct,
+        heightPct,
+        addRatio,
+        delRatio,
+      };
+    });
+  }, [files]);
+
+  const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    onScrub(ratio);
+  };
+
+  const thumbHeightPct = Math.max(6, Math.min(100, viewportFraction * 100));
+  const thumbTopPct = Math.max(
+    0,
+    Math.min(100 - thumbHeightPct, scrollFraction * (100 - thumbHeightPct)),
+  );
+
+  return (
+    <div
+      className="diff-minimap"
+      role="slider"
+      aria-label="Diff overview"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(scrollFraction * 100)}
+      onClick={handleTrackClick}
+      data-testid="diff-minimap"
+    >
+      <div
+        className="minimap-viewport"
+        style={{
+          top: `${thumbTopPct}%`,
+          height: `${thumbHeightPct}%`,
+        }}
+      />
+
+      {segments.map(({ file, topPct, heightPct, addRatio, delRatio }) => {
+        const isActive = file.id === activeFileId;
+        const isViewed = file.viewedStatus === 'viewed';
+        return (
+          <div
+            key={file.id}
+            className={`minimap-seg ${isActive ? 'active' : ''} ${isViewed ? 'viewed' : ''}`}
+            style={{
+              top: `${topPct}%`,
+              height: `${heightPct}%`,
+            }}
+            title={`${file.prefixedPath} (+${file.additions} -${file.deletions})`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onJumpToFile(file.id);
+            }}
+          >
+            {addRatio > 0 && (
+              <span
+                className="minimap-bar-add"
+                style={{ height: `${Math.max(20, addRatio * 100)}%` }}
+              />
+            )}
+            {delRatio > 0 && (
+              <span
+                className="minimap-bar-del"
+                style={{ height: `${Math.max(20, delRatio * 100)}%` }}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+};

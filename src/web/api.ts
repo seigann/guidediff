@@ -1,0 +1,145 @@
+import type {
+  CommentSide,
+  DeliverRequest,
+  DeliverResponse,
+  DiffScope,
+  FileContentResponse,
+  FileDiffResponse,
+  GuideRequestPayload,
+  GuideRequestResponse,
+  OrcaTargetsResponse,
+  ReviewComment,
+  WorkspaceListItem,
+  WorkspaceReviewResponse,
+} from '../shared/types.js';
+
+async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export function fetchWorkspaces(): Promise<{
+  workspaces: WorkspaceListItem[];
+  defaultWorkspace: string | null;
+}> {
+  return apiFetch('/api/workspaces');
+}
+
+export function fetchWorkspaceReview(
+  ws: string,
+  scope: DiffScope,
+): Promise<WorkspaceReviewResponse> {
+  const q = new URLSearchParams({ ws, scope });
+  return apiFetch(`/api/review?${q.toString()}`);
+}
+
+export function fetchFileDiff(
+  ws: string,
+  repo: string,
+  filePath: string,
+  scope: DiffScope,
+  oldPath?: string,
+): Promise<FileDiffResponse> {
+  const q = new URLSearchParams({ ws, repo, path: filePath, scope });
+  if (oldPath) q.set('oldPath', oldPath);
+  return apiFetch(`/api/file-diff?${q.toString()}`);
+}
+
+export function fetchFileContent(
+  ws: string,
+  repo: string,
+  filePath: string,
+  scope: DiffScope,
+  side: CommentSide,
+  oldPath?: string,
+): Promise<FileContentResponse> {
+  const q = new URLSearchParams({ ws, repo, path: filePath, scope, side });
+  if (oldPath) q.set('oldPath', oldPath);
+  return apiFetch(`/api/file-content?${q.toString()}`);
+}
+
+export function setFileViewed(params: {
+  ws: string;
+  scope: DiffScope;
+  repoId: string;
+  filePath: string;
+  fingerprint: string;
+  viewed: boolean;
+}): Promise<{ ok: boolean; viewedStatus: 'viewed' | 'unviewed'; viewedAt?: string }> {
+  return apiFetch('/api/state/viewed', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export function createComment(params: {
+  ws: string;
+  scope: DiffScope;
+  repoId: string;
+  repoName: string;
+  filePath: string;
+  prefixedPath: string;
+  side: CommentSide;
+  startLine: number;
+  endLine: number;
+  codeSnippet?: string;
+  body: string;
+}): Promise<{ comment: ReviewComment; comments: ReviewComment[] }> {
+  return apiFetch('/api/comments', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export function updateComment(params: {
+  ws: string;
+  commentId: string;
+  body: string;
+}): Promise<{ comment: ReviewComment; comments: ReviewComment[] }> {
+  return apiFetch(`/api/comments/${encodeURIComponent(params.commentId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ ws: params.ws, body: params.body }),
+  });
+}
+
+export function deleteComment(params: {
+  ws: string;
+  commentId: string;
+}): Promise<{ deleted: boolean; comments: ReviewComment[] }> {
+  const q = new URLSearchParams({ ws: params.ws });
+  return apiFetch(
+    `/api/comments/${encodeURIComponent(params.commentId)}?${q.toString()}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function fetchOrcaTargets(ws: string): Promise<OrcaTargetsResponse> {
+  const q = new URLSearchParams({ ws });
+  return apiFetch(`/api/orca/targets?${q.toString()}`);
+}
+
+export function deliverNotes(req: DeliverRequest): Promise<DeliverResponse> {
+  return apiFetch('/api/deliver', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+}
+
+export function requestReviewGuide(
+  req: GuideRequestPayload,
+): Promise<GuideRequestResponse> {
+  return apiFetch('/api/guide/request', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+}

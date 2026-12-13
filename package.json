@@ -1,0 +1,40 @@
+{
+  "name": "guidediff",
+  "version": "0.4.0",
+  "license": "MIT",
+  "description": "Local read-only multi-repo diff and guided pair-review desk for coding agents, with built-in Orca integration.",
+  "type": "module",
+  "bin": {
+    "guidediff": "./bin/guidediff.mjs"
+  },
+  "scripts": {
+    "dev:server": "tsx watch src/server/cli.ts serve",
+    "dev:web": "vite",
+    "build:web": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm run build:server && npm run build:web",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "vitest run",
+    "start": "node bin/guidediff.mjs serve"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@pierre/diffs": "^1.7.3",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "shiki": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  }
+}
