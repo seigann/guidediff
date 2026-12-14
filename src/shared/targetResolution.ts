@@ -39,8 +39,7 @@ export function resolveDefaultTarget(
 
   const ownerBare = ownerSessionId ? stripSessionPrefix(ownerSessionId) : null;
   const pairedSession = ownerBare
-    ? targets.sessions.find((s) => stripSessionPrefix(s.orcaSessionId) === ownerBare) ??
-      null
+    ? (targets.sessions.find((s) => stripSessionPrefix(s.orcaSessionId) === ownerBare) ?? null)
     : null;
 
   const orderedSessions = pairedSession

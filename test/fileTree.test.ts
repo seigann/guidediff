@@ -10,10 +10,7 @@ import {
 } from '../src/shared/fileTree.js';
 import type { DiffFileSummary } from '../src/shared/types.js';
 
-function makeFile(
-  path: string,
-  overrides: Partial<DiffFileSummary> = {},
-): DiffFileSummary {
+function makeFile(path: string, overrides: Partial<DiffFileSummary> = {}): DiffFileSummary {
   const repoId = overrides.repoId ?? 'ui-core';
   const repoName = overrides.repoName ?? 'ui-core';
   return {
@@ -41,7 +38,11 @@ describe('categorizeFilePath (Code / Tests / Generated)', () => {
 
     expect(categorizeFilePath('packages/designer/test/designerPinpoint.spec.tsx')).toBe('test');
     expect(categorizeFilePath('src/__test__/widget.test.ts')).toBe('test');
-    expect(categorizeFilePath('apps/viewer-test/test/snapshots/table-event/detail/body-contextmenu.json')).toBe('test');
+    expect(
+      categorizeFilePath(
+        'apps/viewer-test/test/snapshots/table-event/detail/body-contextmenu.json',
+      ),
+    ).toBe('test');
 
     expect(categorizeFilePath('pnpm-lock.yaml')).toBe('generated');
     expect(categorizeFilePath('package-lock.json')).toBe('generated');

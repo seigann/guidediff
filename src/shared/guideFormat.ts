@@ -2,8 +2,7 @@ import type { DiffScope } from './types.js';
 
 export const DEFAULT_CLI_BIN = 'guidediff';
 
-export const OWNER_SESSION_ID_RE =
-  /^(?:orca_session_id:)?([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
+export const OWNER_SESSION_ID_RE = /^(?:orca_session_id:)?([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
 
 export function stripSessionPrefix(id: string): string {
   return id.startsWith('orca_session_id:') ? id.slice('orca_session_id:'.length) : id;
@@ -70,12 +69,7 @@ export function buildGuideRequestInstruction(
   cliBin = DEFAULT_CLI_BIN,
 ): string {
   const briefCmd = buildGuideBriefCommand(workspaceRoot, scope, cliBin);
-  const putCmd = buildGuidePutCommand(
-    workspaceRoot,
-    scope,
-    '<tmp-guide.json>',
-    cliBin,
-  );
+  const putCmd = buildGuidePutCommand(workspaceRoot, scope, '<tmp-guide.json>', cliBin);
   const scopeLabel = scope === 'uncommitted' ? '仅未提交 (uncommitted)' : '对比基线全量 (branch)';
 
   return [

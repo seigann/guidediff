@@ -35,18 +35,18 @@ Requires **Node.js >= 22**.
 ```bash
 git clone https://github.com/seigann/guidediff.git
 cd guidediff
-npm install
-npm run build
+pnpm install
+pnpm build
 
 # Optional: expose `guidediff` on your PATH
-npm link
+pnpm link --global
 ```
 
 Open any Git repository or multi-repo directory:
 
 ```bash
 guidediff open /path/to/your/workspace
-# Without npm link:
+# Without linking globally:
 ./bin/guidediff.mjs open /path/to/your/workspace
 ```
 
@@ -130,11 +130,13 @@ When a guide is active, exported or delivered review notes can append a `[guided
 ## Development
 
 ```bash
-npm run dev:server   # Watch server with tsx
-npm run dev:web      # Vite dev server
-npm run typecheck    # TypeScript check (server + web)
-npm test             # Run Vitest suite
-npm run build        # Build server and web bundles
+pnpm dev:server   # Watch server with tsx
+pnpm dev:web      # Vite dev server
+pnpm lint         # Biome lint & format check
+pnpm typecheck    # TypeScript check (server + web)
+pnpm test         # Run Vitest suite
+pnpm check        # Run lint + typecheck + test
+pnpm build        # Build server and web bundles
 ```
 
 Architecture notes and invariants are documented in [`docs/design.md`](./docs/design.md).

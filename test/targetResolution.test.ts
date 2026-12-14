@@ -3,21 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  isTargetKeyStillValid,
-  resolveDefaultTarget,
-} from '../src/shared/targetResolution.js';
-import {
   doesSessionMatchWorkspace,
   isOrcaCliAvailable,
   resolveOrcaCli,
   worktreeIdMatchesWorkspacePath,
 } from '../src/server/orcaCli.js';
+import { isTargetKeyStillValid, resolveDefaultTarget } from '../src/shared/targetResolution.js';
 import type { OrcaBotTarget, OrcaSessionTarget } from '../src/shared/types.js';
 
-function makeSession(
-  id: string,
-  overrides: Partial<OrcaSessionTarget> = {},
-): OrcaSessionTarget {
+function makeSession(id: string, overrides: Partial<OrcaSessionTarget> = {}): OrcaSessionTarget {
   return {
     orcaSessionId: id,
     kind: 'chat',
@@ -53,9 +47,7 @@ describe('resolveDefaultTarget (unified 3-tier resolution)', () => {
     expect(res.pairedSessionId).toBe('3bfe1414-531c-45d5-adf8-9a88c7000f72');
     expect(res.pairedSessionOffline).toBe(false);
     expect(res.matchedWorkspaceSessionCount).toBe(2);
-    expect(res.orderedSessions[0].orcaSessionId).toBe(
-      '3bfe1414-531c-45d5-adf8-9a88c7000f72',
-    );
+    expect(res.orderedSessions[0].orcaSessionId).toBe('3bfe1414-531c-45d5-adf8-9a88c7000f72');
     expect(res.orderedSessions).toHaveLength(sessions.length);
   });
 

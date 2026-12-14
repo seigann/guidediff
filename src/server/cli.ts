@@ -2,13 +2,9 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { APP_VERSION, type DiffScope } from '../shared/types.js';
 import { runGuideBrief, runGuideClear, runGuidePut } from './guide.js';
-import {
-  DEFAULT_PORT,
-  LOOPBACK_HOST,
-  startReviewServer,
-} from './index.js';
+import { DEFAULT_PORT, LOOPBACK_HOST, startReviewServer } from './index.js';
 import { isOrcaCliAvailable, openOrcaTab } from './orcaCli.js';
-import { StateStore } from './stateStore.js';
+import type { StateStore } from './stateStore.js';
 import { resolveCanonicalWorkspaceRoot } from './workspace.js';
 
 type ParsedCommand =
@@ -30,9 +26,7 @@ function parseStrictScope(raw: string): DiffScope {
   if (raw === 'branch' || raw === 'uncommitted') {
     return raw;
   }
-  throw new Error(
-    `Invalid --scope value "${raw}". Allowed values: branch | uncommitted`,
-  );
+  throw new Error(`Invalid --scope value "${raw}". Allowed values: branch | uncommitted`);
 }
 
 function parseGuideArgs(args: string[]): ParsedCommand {
@@ -41,9 +35,7 @@ function parseGuideArgs(args: string[]): ParsedCommand {
     return { command: 'help' };
   }
   if (action !== 'brief' && action !== 'put' && action !== 'clear') {
-    throw new Error(
-      `Unknown guide subcommand "${action}". Expected one of: brief | put | clear`,
-    );
+    throw new Error(`Unknown guide subcommand "${action}". Expected one of: brief | put | clear`);
   }
 
   let wsPath = process.cwd();
@@ -114,9 +106,7 @@ function parseGuideArgs(args: string[]): ParsedCommand {
     } else if (arg.startsWith('-')) {
       throw new Error(`Unknown option "${arg}" for "guide ${action}"`);
     } else {
-      throw new Error(
-        `Unexpected positional argument "${arg}" for "guide ${action}"`,
-      );
+      throw new Error(`Unexpected positional argument "${arg}" for "guide ${action}"`);
     }
   }
 
@@ -225,11 +215,7 @@ Guardrails:
 
 function tryOpenSystemBrowser(url: string): void {
   const cmd =
-    process.platform === 'darwin'
-      ? 'open'
-      : process.platform === 'win32'
-        ? 'cmd'
-        : 'xdg-open';
+    process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   try {
     const child = spawn(cmd, args, {
@@ -358,8 +344,7 @@ export async function runCli(
 }
 
 const isDirectExecution =
-  process.argv[1] &&
-  (process.argv[1].endsWith('/cli.js') || process.argv[1].endsWith('/cli.ts'));
+  process.argv[1] && (process.argv[1].endsWith('/cli.js') || process.argv[1].endsWith('/cli.ts'));
 
 if (isDirectExecution) {
   runCli().catch((err) => {

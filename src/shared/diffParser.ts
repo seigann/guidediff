@@ -143,10 +143,7 @@ export function parseUnifiedDiff(diffText: string): ParsedPatchFile[] {
       if (p !== '/dev/null') current.newPath = p;
       continue;
     }
-    if (
-      line.startsWith('Binary files ') ||
-      line === 'GIT binary patch'
-    ) {
+    if (line.startsWith('Binary files ') || line === 'GIT binary patch') {
       current.isBinary = true;
       continue;
     }
@@ -249,7 +246,10 @@ export function buildSplitRows(lines: DiffLine[]): SplitDiffRow[] {
 /**
  * Format an untracked text file as a standard unified diff patch.
  */
-export function buildUntrackedFilePatch(filePath: string, content: string): {
+export function buildUntrackedFilePatch(
+  filePath: string,
+  content: string,
+): {
   patch: string;
   hunks: DiffHunk[];
   additions: number;

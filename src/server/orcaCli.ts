@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fsSync, { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import type {
   DeliveryTargetRequest,
@@ -105,8 +105,7 @@ async function execOrcaJson<T = unknown>(
     }
     return { ok: true, result: parsed.result };
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Failed to execute Orca CLI';
+    const message = err instanceof Error ? err.message : 'Failed to execute Orca CLI';
     return { ok: false, error: message };
   }
 }
@@ -197,10 +196,7 @@ interface RawOrcaBot {
   specialty?: string;
 }
 
-export function worktreeIdMatchesWorkspacePath(
-  worktreeId: string,
-  resolvedWs: string,
-): boolean {
+export function worktreeIdMatchesWorkspacePath(worktreeId: string, resolvedWs: string): boolean {
   const normalizedWs = path.resolve(resolvedWs);
   if (worktreeId === normalizedWs) return true;
   const sepIdx = worktreeId.lastIndexOf('::');
@@ -240,11 +236,7 @@ export function doesSessionMatchWorkspace(
 
   if (topology && agent.repo) {
     const repoLower = agent.repo.toLowerCase();
-    if (
-      topology.mode === 'single-repo' &&
-      repoLower === wsBase &&
-      agentWs === wsBase
-    ) {
+    if (topology.mode === 'single-repo' && repoLower === wsBase && agentWs === wsBase) {
       return true;
     }
   }
@@ -271,13 +263,7 @@ export async function listOrcaTargets(
       'local',
       '--json',
     ]),
-    execOrcaJson<{ bots?: RawOrcaBot[] }>([
-      'bot',
-      'list',
-      '--environment',
-      'local',
-      '--json',
-    ]),
+    execOrcaJson<{ bots?: RawOrcaBot[] }>(['bot', 'list', '--environment', 'local', '--json']),
     execOrcaJson<{ worktrees?: RawOrcaWorktree[] }>([
       'worktree',
       'list',
@@ -354,9 +340,7 @@ export async function listOrcaTargets(
     sessions,
     bots,
     orcaAvailable,
-    error: orcaAvailable
-      ? undefined
-      : agentsRes.error || botsRes.error || 'Orca CLI unavailable',
+    error: orcaAvailable ? undefined : agentsRes.error || botsRes.error || 'Orca CLI unavailable',
   };
 }
 

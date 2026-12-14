@@ -2,13 +2,13 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { StateStore } from '../src/server/stateStore.js';
 import {
   formatReviewNotes,
   getUnsentComments,
   isCommentUnsent,
 } from '../src/shared/commentFormat.js';
 import { buildGuideSyncFooter } from '../src/shared/guideFormat.js';
-import { StateStore } from '../src/server/stateStore.js';
 
 const tempDirs: string[] = [];
 
@@ -127,9 +127,11 @@ describe('comment formatting & sent-snapshot dedup', () => {
       commentId: c1.id,
       body: '第一轮备注（补充要求）',
     });
-    expect(getUnsentComments(afterEdit).map((c) => c.id).sort()).toEqual(
-      [c1.id, c2.id].sort(),
-    );
+    expect(
+      getUnsentComments(afterEdit)
+        .map((c) => c.id)
+        .sort(),
+    ).toEqual([c1.id, c2.id].sort());
   });
 
   it('formats global review notes and file-level notes cleanly without bogus Line: 0', async () => {

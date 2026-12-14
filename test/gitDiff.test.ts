@@ -4,11 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  getFileContent,
-  getRepoDiffSummary,
-  getSingleFileDiff,
-} from '../src/server/gitDiff.js';
+import { getFileContent, getRepoDiffSummary, getSingleFileDiff } from '../src/server/gitDiff.js';
 import { makeViewedKey, StateStore } from '../src/server/stateStore.js';
 
 const execFileAsync = promisify(execFile);

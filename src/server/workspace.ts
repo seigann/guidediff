@@ -2,14 +2,7 @@ import fsSync, { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { RepoMember, WorkspaceTopology } from '../shared/types.js';
 
-const IGNORED_CHILD_DIRS = new Set([
-  'node_modules',
-  '.turbo',
-  'dist',
-  'build',
-  '.git',
-  '.orca',
-]);
+const IGNORED_CHILD_DIRS = new Set(['node_modules', '.turbo', 'dist', 'build', '.git', '.orca']);
 
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
@@ -61,9 +54,7 @@ export function canonicalizeDirectoryPath(rawPath: string): string {
     throw new WorkspacePathError('Workspace path is required');
   }
   if (CONTROL_CHARS_RE.test(rawPath)) {
-    throw new WorkspacePathError(
-      'Workspace path contains invalid control characters',
-    );
+    throw new WorkspacePathError('Workspace path contains invalid control characters');
   }
 
   const resolved = path.resolve(rawPath.trim());
@@ -81,9 +72,7 @@ export function canonicalizeDirectoryPath(rawPath: string): string {
     throw new WorkspacePathError(`Workspace path does not exist: ${canonical}`);
   }
   if (!st.isDirectory()) {
-    throw new WorkspacePathError(
-      `Workspace path is not a directory: ${canonical}`,
-    );
+    throw new WorkspacePathError(`Workspace path is not a directory: ${canonical}`);
   }
   return canonical;
 }
@@ -106,9 +95,7 @@ async function findAncestorWorkspaceRoot(
   return null;
 }
 
-export async function detectWorkspaceTopology(
-  rawPath: string,
-): Promise<WorkspaceTopology> {
+export async function detectWorkspaceTopology(rawPath: string): Promise<WorkspaceTopology> {
   const rootPath = canonicalizeDirectoryPath(rawPath);
   const baseName = path.basename(rootPath);
 
@@ -140,9 +127,7 @@ export async function detectWorkspaceTopology(
         m.displayName || (rawCheckout ? path.basename(rawCheckout) : '') || m.memberId || 'unknown';
 
       if (!rawCheckout) {
-        scanErrors.push(
-          `Task folder member "${fallbackName}" has no checkoutPath or relativePath`,
-        );
+        scanErrors.push(`Task folder member "${fallbackName}" has no checkoutPath or relativePath`);
         continue;
       }
 
@@ -157,20 +142,15 @@ export async function detectWorkspaceTopology(
       }
 
       if (!(await isDirectory(checkoutPath))) {
-        scanErrors.push(
-          `Task folder member "${fallbackName}" is not a directory: ${checkoutPath}`,
-        );
+        scanErrors.push(`Task folder member "${fallbackName}" is not a directory: ${checkoutPath}`);
         continue;
       }
 
       const displayName = m.displayName || path.basename(checkoutPath);
-      const relativePath =
-        m.relativePath || path.relative(rootPath, checkoutPath) || displayName;
+      const relativePath = m.relativePath || path.relative(rootPath, checkoutPath) || displayName;
 
       if (seenIds.has(displayName)) {
-        scanErrors.push(
-          `Duplicate repository id "${displayName}" in workspace ${rootPath}`,
-        );
+        scanErrors.push(`Duplicate repository id "${displayName}" in workspace ${rootPath}`);
       }
       seenIds.add(displayName);
 
@@ -216,8 +196,7 @@ export async function detectWorkspaceTopology(
   // 3. Fail fast if path is a subdirectory of an ancestor Git repo or Orca Task Folder
   const ancestor = await findAncestorWorkspaceRoot(rootPath);
   if (ancestor) {
-    const label =
-      ancestor.kind === 'task-folder' ? 'Orca Task Folder' : 'Git repository';
+    const label = ancestor.kind === 'task-folder' ? 'Orca Task Folder' : 'Git repository';
     throw new WorkspacePathError(
       `Workspace path "${rootPath}" is a subdirectory of ${label} root "${ancestor.root}". Use "${ancestor.root}" instead.`,
     );

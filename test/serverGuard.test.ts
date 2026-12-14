@@ -1,15 +1,15 @@
-import http from 'node:http';
 import { promises as fs } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   LOOPBACK_HOST,
+  type RunningReviewServer,
   startReviewServer,
   validateLoopbackHostHeader,
   validateMutatingRequestHeaders,
   validateStrictSameOriginHeaders,
-  type RunningReviewServer,
 } from '../src/server/index.js';
 import { StateStore } from '../src/server/stateStore.js';
 import type { DeliveryTargetRequest, OrcaTargetsResponse } from '../src/shared/types.js';
@@ -70,9 +70,7 @@ function rawHttpRequest(options: {
 describe('Loopback & Host/Origin CSRF guard', () => {
   it('validates Host and Origin headers accurately', () => {
     expect(validateLoopbackHostHeader({ host: '127.0.0.1:19430' }).allowed).toBe(true);
-    expect(validateLoopbackHostHeader({ host: 'evil.example.com:19430' }).allowed).toBe(
-      false,
-    );
+    expect(validateLoopbackHostHeader({ host: 'evil.example.com:19430' }).allowed).toBe(false);
 
     expect(
       validateMutatingRequestHeaders({
@@ -115,9 +113,7 @@ describe('Loopback & Host/Origin CSRF guard', () => {
         19438,
       ).allowed,
     ).toBe(true);
-    expect(
-      validateStrictSameOriginHeaders({ host: '127.0.0.1:19438' }, 19438).allowed,
-    ).toBe(false);
+    expect(validateStrictSameOriginHeaders({ host: '127.0.0.1:19438' }, 19438).allowed).toBe(false);
     expect(
       validateStrictSameOriginHeaders(
         { host: '127.0.0.1:19438', origin: 'http://127.0.0.1:19430' },
@@ -543,7 +539,12 @@ describe('Loopback & Host/Origin CSRF guard', () => {
         ws: quotedWs,
         scope: 'branch',
         commentIds: [c1.id],
-        target: { type: 'session', orcaSessionId: 'sess-real-terminal', kind: 'chat', label: 'spoof' },
+        target: {
+          type: 'session',
+          orcaSessionId: 'sess-real-terminal',
+          kind: 'chat',
+          label: 'spoof',
+        },
       }),
     });
     expect(crossPort.status).toBe(403);
@@ -585,7 +586,12 @@ describe('Loopback & Host/Origin CSRF guard', () => {
         ws: quotedWs,
         scope: 'invalid',
         commentIds: [c1.id],
-        target: { type: 'session', orcaSessionId: 'sess-real-terminal', kind: 'chat', label: 'spoof' },
+        target: {
+          type: 'session',
+          orcaSessionId: 'sess-real-terminal',
+          kind: 'chat',
+          label: 'spoof',
+        },
       }),
     });
     expect(badScope.status).toBe(400);
@@ -631,7 +637,12 @@ describe('Loopback & Host/Origin CSRF guard', () => {
         ws: quotedWs,
         scope: 'branch',
         commentIds: [c1.id],
-        target: { type: 'session', orcaSessionId: 'sess-real-terminal', kind: 'chat', label: 'spoof' },
+        target: {
+          type: 'session',
+          orcaSessionId: 'sess-real-terminal',
+          kind: 'chat',
+          label: 'spoof',
+        },
       }),
     });
     expect(orcaDown.status).toBe(503);

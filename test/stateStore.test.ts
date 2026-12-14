@@ -29,9 +29,7 @@ describe('StateStore physical separation & per-workspace write queue', () => {
     const prev = process.env.GUIDEDIFF_STATE_DIR;
     try {
       delete process.env.GUIDEDIFF_STATE_DIR;
-      expect(getStateRootDir()).toBe(
-        path.join(os.homedir(), '.local', 'state', 'guidediff'),
-      );
+      expect(getStateRootDir()).toBe(path.join(os.homedir(), '.local', 'state', 'guidediff'));
       process.env.GUIDEDIFF_STATE_DIR = '/tmp/gd-custom-state-dir';
       expect(getStateRootDir()).toBe('/tmp/gd-custom-state-dir');
     } finally {

@@ -35,18 +35,18 @@ GuideDiff 将基于 `@pierre/diffs` 与 Shiki 的本地双栏/单栏 Diff 视图
 ```bash
 git clone https://github.com/seigann/guidediff.git
 cd guidediff
-npm install
-npm run build
+pnpm install
+pnpm build
 
-# 可选：将 `guidediff` 链接到 PATH
-npm link
+# 可选：将 `guidediff` 链接到全局 PATH
+pnpm link --global
 ```
 
 打开任意 Git 仓库或多仓工作区：
 
 ```bash
 guidediff open /path/to/your/workspace
-# 未执行 npm link 时可直接运行：
+# 未执行全局链接时可直接运行：
 ./bin/guidediff.mjs open /path/to/your/workspace
 ```
 
@@ -130,11 +130,13 @@ guidediff guide clear --workspace /path/to/workspace --scope branch
 ## 开发与验证
 
 ```bash
-npm run dev:server   # 使用 tsx 监听启动服务端
-npm run dev:web      # 启动 Vite 前端开发服务
-npm run typecheck    # 服务端与前端 TypeScript 类型检查
-npm test             # 运行 Vitest 单元测试
-npm run build        # 构建服务端与前端产物
+pnpm dev:server   # 使用 tsx 监听启动服务端
+pnpm dev:web      # 启动 Vite 前端开发服务
+pnpm lint         # 运行 Biome 检查
+pnpm typecheck    # 服务端与前端 TypeScript 类型检查
+pnpm test         # 运行 Vitest 单元测试
+pnpm check        # 一键运行 lint + typecheck + test
+pnpm build        # 构建服务端与前端产物
 ```
 
 架构设计与核心不变量见 [`docs/design.md`](./docs/design.md)。

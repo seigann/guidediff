@@ -1,16 +1,7 @@
-import {
-  GLOBAL_COMMENT_FILE_PATH,
-  GLOBAL_COMMENT_REPO_ID,
-  type ReviewComment,
-} from './types.js';
+import { GLOBAL_COMMENT_FILE_PATH, GLOBAL_COMMENT_REPO_ID, type ReviewComment } from './types.js';
 
-export function isGlobalComment(
-  comment: Pick<ReviewComment, 'repoId' | 'filePath'>,
-): boolean {
-  return (
-    comment.repoId === GLOBAL_COMMENT_REPO_ID ||
-    comment.filePath === GLOBAL_COMMENT_FILE_PATH
-  );
+export function isGlobalComment(comment: Pick<ReviewComment, 'repoId' | 'filePath'>): boolean {
+  return comment.repoId === GLOBAL_COMMENT_REPO_ID || comment.filePath === GLOBAL_COMMENT_FILE_PATH;
 }
 
 export function isFileLevelComment(
@@ -24,10 +15,7 @@ export function isFileLevelComment(
  * has been modified since its last delivery.
  */
 export function computeCommentSnapshot(
-  comment: Pick<
-    ReviewComment,
-    'repoId' | 'filePath' | 'side' | 'startLine' | 'endLine' | 'body'
-  >,
+  comment: Pick<ReviewComment, 'repoId' | 'filePath' | 'side' | 'startLine' | 'endLine' | 'body'>,
 ): string {
   return JSON.stringify({
     repoId: comment.repoId,
@@ -56,10 +44,7 @@ export interface FormatNotesOptions {
   footerNote?: string;
 }
 
-function formatSingleCommentBlock(
-  comment: ReviewComment,
-  isMultiRepo: boolean,
-): string {
+function formatSingleCommentBlock(comment: ReviewComment, isMultiRepo: boolean): string {
   const lines: string[] = [];
   if (isGlobalComment(comment)) {
     lines.push('Scope: Global Review Note');
@@ -82,10 +67,7 @@ function formatSingleCommentBlock(
   }
 
   if (comment.codeSnippet && comment.codeSnippet.trim().length > 0) {
-    const snippetLines = comment.codeSnippet
-      .replace(/\r\n/g, '\n')
-      .split('\n')
-      .slice(0, 8);
+    const snippetLines = comment.codeSnippet.replace(/\r\n/g, '\n').split('\n').slice(0, 8);
     lines.push('Context:');
     for (const s of snippetLines) {
       lines.push(`> ${s}`);
@@ -104,10 +86,7 @@ function formatSingleCommentBlock(
   return lines.join('\n');
 }
 
-export function formatReviewNotes(
-  comments: ReviewComment[],
-  options: FormatNotesOptions,
-): string {
+export function formatReviewNotes(comments: ReviewComment[], options: FormatNotesOptions): string {
   if (comments.length === 0) return '';
 
   const sorted = [...comments].sort((a, b) => {
@@ -128,9 +107,7 @@ export function formatReviewNotes(
     parts.push(`Code Review Notes${scopeLabel} (${sorted.length}):`);
   }
 
-  const blocks = sorted.map((c) =>
-    formatSingleCommentBlock(c, options.isMultiRepo),
-  );
+  const blocks = sorted.map((c) => formatSingleCommentBlock(c, options.isMultiRepo));
   parts.push(blocks.join('\n\n---\n\n'));
 
   const footer = options.footerNote?.trim();

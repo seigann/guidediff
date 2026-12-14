@@ -15,10 +15,7 @@ import {
   scanWorkspaceForGuide,
 } from '../src/server/guide.js';
 import { StateStore } from '../src/server/stateStore.js';
-import {
-  canonicalizeDirectoryPath,
-  detectWorkspaceTopology,
-} from '../src/server/workspace.js';
+import { canonicalizeDirectoryPath, detectWorkspaceTopology } from '../src/server/workspace.js';
 
 const execFileAsync = promisify(execFile);
 const tempDirs: string[] = [];
@@ -49,7 +46,11 @@ async function createFeatureRepo(dirName?: string): Promise<string> {
   await git(repo, ['init', '-b', 'main']);
   await fs.mkdir(path.join(repo, 'src'), { recursive: true });
   await fs.writeFile(path.join(repo, 'src', 'core.ts'), 'export const a = 1;\n', 'utf8');
-  await fs.writeFile(path.join(repo, 'src', 'oldName.ts'), 'export const keep = true;\nexport const x = 1;\n', 'utf8');
+  await fs.writeFile(
+    path.join(repo, 'src', 'oldName.ts'),
+    'export const keep = true;\nexport const x = 1;\n',
+    'utf8',
+  );
   await fs.writeFile(path.join(repo, 'src', 'recreate.ts'), 'export const orig = 1;\n', 'utf8');
   await git(repo, ['add', '.']);
   await git(repo, ['commit', '-m', 'init']);
@@ -201,7 +202,16 @@ describe('gitDiff fingerprint stability, renames & staged-delete/untracked norma
 describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
   it('parses guide CLI subcommands strictly and rejects invalid flags/scopes', () => {
     expect(
-      parseCliArgs(['node', 'cli', 'guide', 'brief', '--workspace', '/tmp/a', '--scope', 'uncommitted']),
+      parseCliArgs([
+        'node',
+        'cli',
+        'guide',
+        'brief',
+        '--workspace',
+        '/tmp/a',
+        '--scope',
+        'uncommitted',
+      ]),
     ).toEqual({
       command: 'guide',
       action: 'brief',
@@ -210,14 +220,18 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
       filePath: undefined,
     });
 
-    expect(() => parseCliArgs(['node', 'cli', 'guide', 'unknown'])).toThrow(/Unknown guide subcommand/);
-    expect(() => parseCliArgs(['node', 'cli', 'guide', 'put', '--workspace', '/tmp/a'])).toThrow(/--file/);
-    expect(() =>
-      parseCliArgs(['node', 'cli', 'guide', 'brief', '--scope', 'invalid']),
-    ).toThrow(/Invalid --scope/);
-    expect(() =>
-      parseCliArgs(['node', 'cli', 'guide', 'brief', '--unknown-flag']),
-    ).toThrow(/Unknown option/);
+    expect(() => parseCliArgs(['node', 'cli', 'guide', 'unknown'])).toThrow(
+      /Unknown guide subcommand/,
+    );
+    expect(() => parseCliArgs(['node', 'cli', 'guide', 'put', '--workspace', '/tmp/a'])).toThrow(
+      /--file/,
+    );
+    expect(() => parseCliArgs(['node', 'cli', 'guide', 'brief', '--scope', 'invalid'])).toThrow(
+      /Invalid --scope/,
+    );
+    expect(() => parseCliArgs(['node', 'cli', 'guide', 'brief', '--unknown-flag'])).toThrow(
+      /Unknown option/,
+    );
 
     expect(
       parseCliArgs([
@@ -239,14 +253,7 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
     });
 
     expect(
-      parseCliArgs([
-        'node',
-        'cli',
-        'guide',
-        'put',
-        '--file=/tmp/g.json',
-        '--no-session',
-      ]),
+      parseCliArgs(['node', 'cli', 'guide', 'put', '--file=/tmp/g.json', '--no-session']),
     ).toMatchObject({
       command: 'guide',
       action: 'put',
@@ -267,9 +274,9 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
       ]),
     ).toThrow(/mutually exclusive/i);
 
-    expect(() =>
-      parseCliArgs(['node', 'cli', 'guide', 'brief', '--session', 'abc']),
-    ).toThrow(/Unknown option/);
+    expect(() => parseCliArgs(['node', 'cli', 'guide', 'brief', '--session', 'abc'])).toThrow(
+      /Unknown option/,
+    );
   });
 
   it('resolves and validates ownerSessionId from --no-session, --session, and ORCA_AGENT_SESSION_ID', async () => {
@@ -302,21 +309,21 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
     expect(resolveOwnerSessionIdForPut({ envSessionId: '' })).toBeNull();
     expect(resolveOwnerSessionIdForPut({ envSessionId: undefined })).toBeNull();
 
-    expect(() =>
-      resolveOwnerSessionIdForPut({ session: 'a', noSession: true }),
-    ).toThrow(/mutually exclusive/i);
-    expect(() =>
-      resolveOwnerSessionIdForPut({ session: 'bad\nsession' }),
-    ).toThrow(/Invalid --session/i);
-    expect(() =>
-      resolveOwnerSessionIdForPut({ session: 'bad session' }),
-    ).toThrow(/Invalid --session/i);
-    expect(() =>
-      resolveOwnerSessionIdForPut({ session: '../escape' }),
-    ).toThrow(/Invalid --session/i);
-    expect(() =>
-      resolveOwnerSessionIdForPut({ envSessionId: 'bad\x00env' }),
-    ).toThrow(/GUIDEDIFF_SESSION_ID|ORCA_AGENT_SESSION_ID/i);
+    expect(() => resolveOwnerSessionIdForPut({ session: 'a', noSession: true })).toThrow(
+      /mutually exclusive/i,
+    );
+    expect(() => resolveOwnerSessionIdForPut({ session: 'bad\nsession' })).toThrow(
+      /Invalid --session/i,
+    );
+    expect(() => resolveOwnerSessionIdForPut({ session: 'bad session' })).toThrow(
+      /Invalid --session/i,
+    );
+    expect(() => resolveOwnerSessionIdForPut({ session: '../escape' })).toThrow(
+      /Invalid --session/i,
+    );
+    expect(() => resolveOwnerSessionIdForPut({ envSessionId: 'bad\x00env' })).toThrow(
+      /GUIDEDIFF_SESSION_ID|ORCA_AGENT_SESSION_ID/i,
+    );
 
     // Real env var precedence: GUIDEDIFF_SESSION_ID > ORCA_AGENT_SESSION_ID
     const prevGd = process.env.GUIDEDIFF_SESSION_ID;
@@ -324,14 +331,10 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
     try {
       delete process.env.GUIDEDIFF_SESSION_ID;
       process.env.ORCA_AGENT_SESSION_ID = 'orca-fallback-sess-1';
-      expect(resolveOwnerSessionIdForPut({})).toBe(
-        'orca_session_id:orca-fallback-sess-1',
-      );
+      expect(resolveOwnerSessionIdForPut({})).toBe('orca_session_id:orca-fallback-sess-1');
 
       process.env.GUIDEDIFF_SESSION_ID = 'generic-agent-sess-2';
-      expect(resolveOwnerSessionIdForPut({})).toBe(
-        'orca_session_id:generic-agent-sess-2',
-      );
+      expect(resolveOwnerSessionIdForPut({})).toBe('orca_session_id:generic-agent-sess-2');
 
       process.env.GUIDEDIFF_SESSION_ID = 'bad\nvalue';
       expect(() => resolveOwnerSessionIdForPut({})).toThrow(/GUIDEDIFF_SESSION_ID/i);
@@ -376,18 +379,12 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
       envSessionId: '3bfe1414-531c-45d5-adf8-9a88c7000f72',
       stateStore: store,
     });
-    expect(saved.guide.ownerSessionId).toBe(
-      'orca_session_id:3bfe1414-531c-45d5-adf8-9a88c7000f72',
-    );
+    expect(saved.guide.ownerSessionId).toBe('orca_session_id:3bfe1414-531c-45d5-adf8-9a88c7000f72');
 
     const reloaded = await store.getGuide(repo, 'branch');
-    expect(reloaded?.ownerSessionId).toBe(
-      'orca_session_id:3bfe1414-531c-45d5-adf8-9a88c7000f72',
-    );
+    expect(reloaded?.ownerSessionId).toBe('orca_session_id:3bfe1414-531c-45d5-adf8-9a88c7000f72');
     const reconciled = reconcileGuide(reloaded, scan.allFiles, []);
-    expect(reconciled?.ownerSessionId).toBe(
-      'orca_session_id:3bfe1414-531c-45d5-adf8-9a88c7000f72',
-    );
+    expect(reconciled?.ownerSessionId).toBe('orca_session_id:3bfe1414-531c-45d5-adf8-9a88c7000f72');
 
     const clearedOwner = await runGuidePut({
       workspacePath: repo,
@@ -540,16 +537,26 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
         id: 'tf-broken',
         branchName: 'feat',
         members: [
-          { displayName: 'good-repo', kind: 'git', checkoutPath: goodRepo, relativePath: 'good-repo' },
-          { displayName: 'missing-repo', kind: 'git', checkoutPath: missingRepo, relativePath: 'missing-repo' },
+          {
+            displayName: 'good-repo',
+            kind: 'git',
+            checkoutPath: goodRepo,
+            relativePath: 'good-repo',
+          },
+          {
+            displayName: 'missing-repo',
+            kind: 'git',
+            checkoutPath: missingRepo,
+            relativePath: 'missing-repo',
+          },
         ],
       }),
       'utf8',
     );
 
-    await expect(
-      runGuideBrief({ workspacePath: taskRoot, scope: 'branch' }),
-    ).rejects.toThrow(/incomplete/i);
+    await expect(runGuideBrief({ workspacePath: taskRoot, scope: 'branch' })).rejects.toThrow(
+      /incomplete/i,
+    );
 
     // Reconciliation with scanErrors surfaces scanIncompleteWarning instead of counting missing files as removed
     const reconciled = reconcileGuide(
@@ -563,7 +570,9 @@ describe('Guide CLI, validator, snapshotDigest & drift reconciliation', () => {
           {
             title: 'Ch1',
             overview: 'Overview',
-            files: [{ id: 'missing-repo:b.ts', summary: 'Was in missing repo', baseFingerprint: 'fp' }],
+            files: [
+              { id: 'missing-repo:b.ts', summary: 'Was in missing repo', baseFingerprint: 'fp' },
+            ],
           },
         ],
         unplacedFiles: [],

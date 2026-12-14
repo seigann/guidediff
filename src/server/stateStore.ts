@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fsSync, { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { computeCommentSnapshot } from '../shared/commentFormat.js';
+import { DEFAULT_CLI_BIN, tryNormalizeOwnerSessionId } from '../shared/guideFormat.js';
 import type {
   CommentSide,
   DiffScope,
@@ -10,8 +12,6 @@ import type {
   ViewedRecord,
   WorkspaceListItem,
 } from '../shared/types.js';
-import { computeCommentSnapshot } from '../shared/commentFormat.js';
-import { DEFAULT_CLI_BIN, tryNormalizeOwnerSessionId } from '../shared/guideFormat.js';
 
 interface WorkspaceStateFile {
   workspacePath: string;
@@ -27,10 +27,7 @@ interface RecentWorkspaceRecord {
 }
 
 export function getStateRootDir(): string {
-  if (
-    process.env.GUIDEDIFF_STATE_DIR &&
-    process.env.GUIDEDIFF_STATE_DIR.trim()
-  ) {
+  if (process.env.GUIDEDIFF_STATE_DIR && process.env.GUIDEDIFF_STATE_DIR.trim()) {
     return path.resolve(process.env.GUIDEDIFF_STATE_DIR.trim());
   }
   return path.join(os.homedir(), '.local', 'state', 'guidediff');
@@ -52,11 +49,7 @@ export function resolveInstalledCliBin(homeDir = os.homedir()): string {
   return DEFAULT_CLI_BIN;
 }
 
-export function makeViewedKey(
-  scope: DiffScope,
-  repoId: string,
-  filePath: string,
-): string {
+export function makeViewedKey(scope: DiffScope, repoId: string, filePath: string): string {
   return `${scope}:${repoId}:${filePath}`;
 }
 
@@ -87,11 +80,7 @@ export class StateStore {
   }
 
   private guideFilePath(workspacePath: string, scope: DiffScope): string {
-    return path.join(
-      this.rootDir,
-      'guides',
-      `${this.workspaceHash(workspacePath)}.${scope}.json`,
-    );
+    return path.join(this.rootDir, 'guides', `${this.workspaceHash(workspacePath)}.${scope}.json`);
   }
 
   private recentFilePath(): string {
@@ -292,10 +281,7 @@ export class StateStore {
 
   // --- Dedicated Guide storage (<stateRoot>/guides/<workspaceHash>.<scope>.json) ---
 
-  async getGuide(
-    workspacePath: string,
-    scope: DiffScope,
-  ): Promise<StoredReviewGuide | null> {
+  async getGuide(workspacePath: string, scope: DiffScope): Promise<StoredReviewGuide | null> {
     const file = this.guideFilePath(workspacePath, scope);
     try {
       const raw = await fs.readFile(file, 'utf8');

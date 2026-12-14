@@ -15,12 +15,7 @@ export type ThemeMode = 'dark' | 'light';
 export const GLOBAL_COMMENT_REPO_ID = '__global__';
 export const GLOBAL_COMMENT_FILE_PATH = '__global__';
 export type FileChangeStatus =
-  | 'added'
-  | 'modified'
-  | 'deleted'
-  | 'renamed'
-  | 'copied'
-  | 'untracked';
+  'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'untracked';
 export type ViewedStatus = 'unviewed' | 'viewed' | 'changed-since-viewed';
 export type CommentSide = 'new' | 'old';
 

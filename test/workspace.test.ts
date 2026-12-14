@@ -57,10 +57,7 @@ describe('detectWorkspaceTopology', () => {
     expect(topo.source).toBe('orca-task-folder');
     expect(topo.branchName).toBe('feat-table-actions');
     expect(topo.members).toHaveLength(2);
-    expect(topo.members.map((m) => m.displayName)).toEqual([
-      'ui-core',
-      'web-app',
-    ]);
+    expect(topo.members.map((m) => m.displayName)).toEqual(['ui-core', 'web-app']);
   });
 
   it('detects single-repo worktrees cleanly without nested multi-repo clutter', async () => {

@@ -3,6 +3,7 @@
   "version": "0.5.0",
   "license": "MIT",
   "description": "Local read-only multi-repo diff and guided pair-review desk for coding agents, with built-in Orca integration.",
+  "packageManager": "pnpm@9.15.9",
   "type": "module",
   "bin": {
     "guidediff": "./bin/guidediff.mjs"
@@ -12,9 +13,12 @@
     "dev:web": "vite",
     "build:web": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
-    "build": "npm run build:server && npm run build:web",
+    "build": "pnpm run build:server && pnpm run build:web",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
     "test": "vitest run",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm test",
     "start": "node bin/guidediff.mjs serve"
   },
   "engines": {
@@ -27,9 +31,12 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-i18next": "^18.0.3",
-    "shiki": "^3.4.0"
+    "shiki": "^3.4.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",

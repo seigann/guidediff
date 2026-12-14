@@ -210,8 +210,7 @@ export function formatGuideBrief(
             files: [
               {
                 id: allFiles[0]?.id ?? '<repoId:relative/path>',
-                summary:
-                  '<1-2 sentences on this file role in the chapter, <= 500 chars>',
+                summary: '<1-2 sentences on this file role in the chapter, <= 500 chars>',
               },
             ],
           },
@@ -228,9 +227,7 @@ export function formatGuideBrief(
   lines.push(
     `- Provide 1..8 concept-ordered chapters (typically 2-5): core contract/entrypoint first, downstream cross-repo integration & tests middle, glue/config last.`,
   );
-  lines.push(
-    `- Copy each file.id verbatim from the list above; do not abbreviate or invent IDs.`,
-  );
+  lines.push(`- Copy each file.id verbatim from the list above; do not abbreviate or invent IDs.`);
   lines.push(
     `- Place low-signal generated/lockfiles (e.g. pnpm-lock.yaml) in unplacedFiles[] (use [] when all files belong in chapters).`,
   );
@@ -239,9 +236,7 @@ export function formatGuideBrief(
   );
   lines.push('');
   lines.push(`## Submit Command`);
-  lines.push(
-    buildGuidePutCommand(topology.rootPath, scope, '<guide.json>', cliBin),
-  );
+  lines.push(buildGuidePutCommand(topology.rootPath, scope, '<guide.json>', cliBin));
   lines.push('');
 
   return lines.join('\n');
@@ -281,9 +276,7 @@ export function resolveOwnerSessionIdForPut(options: {
   envSessionId?: string;
 }): string | null {
   if (options.session !== undefined && options.noSession) {
-    throw new GuideValidationError(
-      'Options "--session" and "--no-session" are mutually exclusive',
-    );
+    throw new GuideValidationError('Options "--session" and "--no-session" are mutually exclusive');
   }
   if (options.noSession) {
     return null;
@@ -337,12 +330,9 @@ export function validateAndNormalizeGuide(
     throw new GuideValidationError('Guide payload must be a JSON object');
   }
 
-  const snapshotDigest = assertBoundedString(
-    rawInput.snapshotDigest,
-    'snapshotDigest',
-    128,
-    { singleLine: true },
-  );
+  const snapshotDigest = assertBoundedString(rawInput.snapshotDigest, 'snapshotDigest', 128, {
+    singleLine: true,
+  });
   if (snapshotDigest !== scan.snapshotDigest) {
     throw new GuideValidationError(
       `Snapshot digest mismatch (got ${snapshotDigest}, live is ${scan.snapshotDigest}). Workspace files changed after \`guide brief\` was run; re-run \`guidediff guide brief\` and re-submit.`,
@@ -409,9 +399,7 @@ export function validateAndNormalizeGuide(
       MAX_SECTION_OVERVIEW_CHARS,
     );
     if (!Array.isArray(rawSection.files) || rawSection.files.length === 0) {
-      throw new GuideValidationError(
-        `sections[${i}].files must be a non-empty array`,
-      );
+      throw new GuideValidationError(`sections[${i}].files must be a non-empty array`);
     }
 
     const secFiles: Array<{ id: string; summary: string; baseFingerprint: string }> = [];
@@ -458,12 +446,12 @@ export function validateAndNormalizeGuide(
     });
   }
 
-  const missingIds = scan.allFiles
-    .filter((f) => !seenIds.has(f.id))
-    .map((f) => f.id);
+  const missingIds = scan.allFiles.filter((f) => !seenIds.has(f.id)).map((f) => f.id);
 
   if (missingIds.length > 0 || unknownIds.length > 0 || duplicateIds.length > 0) {
-    const details: string[] = ['Guide file partition check failed (must cover 100% of live files exactly once):'];
+    const details: string[] = [
+      'Guide file partition check failed (must cover 100% of live files exactly once):',
+    ];
     if (missingIds.length > 0) {
       details.push(`  missingIds (${missingIds.length}): ${JSON.stringify(missingIds)}`);
     }
@@ -563,9 +551,7 @@ export function reconcileGuide(
     });
   }
 
-  const addedFiles = liveFiles
-    .filter((f) => !coveredIds.has(f.id))
-    .map((f) => f.id);
+  const addedFiles = liveFiles.filter((f) => !coveredIds.has(f.id)).map((f) => f.id);
 
   const isStale = totalModified > 0 || addedFiles.length > 0 || totalRemoved > 0;
 
@@ -649,9 +635,7 @@ export async function runGuidePut(params: {
 
   const rawBuf = await fs.readFile(resolvedFile);
   if (rawBuf.byteLength > MAX_GUIDE_FILE_BYTES) {
-    throw new GuideValidationError(
-      `Guide file exceeds ${MAX_GUIDE_FILE_BYTES} bytes limit`,
-    );
+    throw new GuideValidationError(`Guide file exceeds ${MAX_GUIDE_FILE_BYTES} bytes limit`);
   }
 
   let parsedJson: ReviewGuideInput;
