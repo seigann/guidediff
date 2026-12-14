@@ -1,24 +1,34 @@
 # GuideDiff
 
-**Local, read-only multi-repo diff and guided pair-review desk for coding agents — with built-in Orca auto-detection.**
+English | [简体中文](./README.zh-CN.md)
 
-Reviewing large or cross-repository AI-generated changes in a flat file tree is slow and noisy. **GuideDiff** pairs a fast local `@pierre/diffs` split/unified diff viewer with a **single-source chaptered Guide** written directly by the coding agent that already holds your task context, turning review and rework into a tight, zero-hallucination pair-review loop.
+**A local, read-only chaptered diff workbench for AI pair-review.**
 
----
+GuideDiff pairs a fast split/unified diff viewer (`@pierre/diffs` + Shiki) with a conceptual **Chaptered Guide** written directly by the coding agent that already holds your task context. Open any single-repo worktree or multi-repo directory on `127.0.0.1` to read changes in causal order, leave side-scoped line comments, and send structured notes back to your agent without modifying target repositories.
 
-## Core Features
-
-- **Multi-Repo & Single-Repo Read-Only Diff Engine**: Supports single Git repos/worktrees, multi-repo directories (auto-scanning child `.git` repos), and Orca task folders (`.orca-task-folder.json`). Aggregated `branch` (merge-base committed + uncommitted + untracked) and `uncommitted` scopes with fingerprint-tracked `Viewed` status.
-- **Agent-Authored Chaptered Guides (`guide brief` / `guide put`)**: Instead of spinning up a cold-start background LLM, your own coding agent (Claude Code, Codex, Cursor, Antigravity, etc.) reads the authoritative file list and `snapshotDigest`, organizes changes into 1–8 conceptual chapters, and submits via CLI with strict **100% set-partition & digest validation**. Live drift reconciliation flags modified, added, or removed files automatically.
-- **Inline, File-Level & Global Review Notes**: Click `+` or drag across line numbers in split or unified view to leave structured comments with code context snippets, deduplicated across rounds via `sentSnapshot`.
-- **Works Everywhere + Built-In Orca Progressive Enhancement**:
-  - **Universal Coding Agent Mode (no Orca required)**: Auto-detects when Orca is not installed; zero errors. One-click copy for Guide generation prompts and formatted review notes (with an optional `[guidediff-pair]` sync footer toggle) to paste straight into Claude Code, Codex, Cursor, or any agent chat.
-  - **Orca Native Mode (auto-detected)**: When local Orca CLI is present, automatically discovers worktrees, active sessions, and bots — enabling 3-tier smart target pre-selection (P1 paired session lock, P2 unique workspace session, P3 explicit selection guard) and one-click delivery directly into your session or bot.
-- **Desktop Keyboard Flow**: `Mod+P` quick-open, `j`/`k` files, `n`/`N` hunks, `v` viewed, `x`/`z` collapse/undo, `c` file comment, `r` refresh, `Mod+B` sidebar, `Mod+.` drawer, `Mod+Shift+Y` copy pure notes.
+![GuideDiff Dark Modern Chaptered Guide](./docs/assets/guide-dark.png)
 
 ---
 
-## 30-Second Quick Start
+## Highlights
+
+- **Chaptered Guided Reading**: Organize large or cross-repository changes into 1–8 conceptual chapters with per-file summaries, safe restricted Markdown (`**bold**`, `` `code` ``, lists, fenced code, `> [!IMPORTANT]` / `> [!WARNING]` callouts), and chapter-focused or full-stream reading modes.
+- **Side-Scoped Comments & Structured Notes**: Click `+` in the gutter, drag across line numbers, or right-click code lines (with single-column text selection lock in split view) to comment on either the old or new side. Tag comments (`[必改]` / `[建议]` / `[疑问]`), jump from the review drawer straight to the anchored line, and avoid duplicate rework across rounds via `sentSnapshot`.
+- **Dark Modern & Light Modern Themes**: VS Code Modern palettes with `dark-plus` / `light-plus` syntax highlighting offloaded to a Web Worker, word-level diff emphasis, and customizable diff indicators.
+- **Single-Repo & Multi-Repo Diff Engine**: Works with single Git repositories/worktrees, parent directories containing multiple child `.git` repos, and Orca task folders (`.orca-task-folder.json`). Supports `branch` (merge-base committed + uncommitted + untracked) and `uncommitted` scopes with fingerprint-tracked `Viewed` state.
+- **Works with Any Coding Agent (+ Built-In Orca Auto-Detection)**: Runs standalone with Claude Code, Codex, Cursor, Antigravity, or any agent via one-click prompt and Markdown note copy. When local Orca CLI is present, automatically enables worktree/session discovery, 3-tier target pre-selection, and direct note delivery.
+
+### Side-Scoped Inline Comments & Review Drawer
+
+![GuideDiff Side-Scoped Comments and Review Drawer](./docs/assets/comments-dark.png)
+
+### Light Modern Theme
+
+![GuideDiff Light Modern Theme](./docs/assets/guide-light.png)
+
+---
+
+## Quick Start
 
 Requires **Node.js >= 22**.
 
@@ -28,75 +38,106 @@ cd guidediff
 npm install
 npm run build
 
-# Optional: link `guidediff` onto your PATH
+# Optional: expose `guidediff` on your PATH
 npm link
-
-# Open any Git repository or multi-repo workspace
-guidediff open /path/to/your/workspace
-# (or without npm link: ./bin/guidediff.mjs open /path/to/your/workspace)
 ```
 
-Or run the server directly:
+Open any Git repository or multi-repo directory:
+
+```bash
+guidediff open /path/to/your/workspace
+# Without npm link:
+./bin/guidediff.mjs open /path/to/your/workspace
+```
+
+Or start the local server explicitly:
 
 ```bash
 guidediff serve --port 19430 --ws /path/to/your/workspace
-# Open http://127.0.0.1:19430/?ws=/path/to/your/workspace
+# Visit http://127.0.0.1:19430/?ws=/path/to/your/workspace
 ```
 
 ---
 
-## Pair-Reviewing with Any Coding Agent (`skills/guidediff-pair`)
+## AI Pair-Review Workflow
 
-This repository ships with a ready-to-use agent skill at [`skills/guidediff-pair/SKILL.md`](./skills/guidediff-pair/SKILL.md).
-
-Install or symlink `skills/guidediff-pair/` into your coding agent's skills directory (e.g. Claude Code, Codex, Cursor, or Antigravity), then trigger pair-review on demand with phrases like:
-
-- 「我们一起结对 review」 / 「继续结对 review」 / 「开 review pair」 / 「挂上 guidediff 导读」
-
-Or click **一键复制导读生成提示词** inside GuideDiff's empty **Guide** tab and paste it directly to your agent.
-
-### CLI Guide Workflow
+GuideDiff does not spawn a background LLM. Instead, the coding agent working in your session authors the guide via CLI using verified repository metadata, and updates it in the same turn when addressing review notes.
 
 ```bash
 # 1. Inspect authoritative file IDs, snapshotDigest, and required JSON schema
 guidediff guide brief --workspace /path/to/workspace --scope branch
 
-# 2. Validate (100% file coverage + snapshotDigest) and save the chaptered guide
+# 2. Validate (snapshotDigest + 100% file set partition) and save the guide
 guidediff guide put --workspace /path/to/workspace --scope branch --file /tmp/guide.json
 
-# 3. Clear the guide when review is done (preserves Viewed state & comments)
+# 3. Review in browser, leave line/file/global notes, copy or deliver back to the agent
+#    (Press `r` in the browser to refresh after the agent applies fixes and re-runs `guide put`)
+
+# 4. Clear the guide when finished (preserves Viewed state and comments)
 guidediff guide clear --workspace /path/to/workspace --scope branch
 ```
 
-### Environment Variables
+### Live Drift Reconciliation
 
-| Variable | Purpose |
+Every `GET /api/review` compares the stored guide against the live Git diff and marks files as `fresh`, `modified`, `removed`, or newly `addedFiles`, so stale chapters are surfaced immediately after new edits.
+
+### Built-In Agent Skill
+
+A ready-to-use skill is included at [`skills/guidediff-pair/SKILL.md`](./skills/guidediff-pair/SKILL.md). Symlink or copy `skills/guidediff-pair/` into your coding agent's skills directory, or click the prompt copy button inside GuideDiff's empty **Guide** view and paste it into your agent chat.
+
+When a guide is active, exported or delivered review notes can append a `[guidediff-pair]` footer instructing the agent to re-run `guide brief` and `guide put` after applying fixes.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
 | --- | --- |
-| `GUIDEDIFF_STATE_DIR` | Override state directory (default: `~/.local/state/guidediff`) |
-| `GUIDEDIFF_CLI_BIN` | Override CLI command printed in prompts and sync footers (default: `~/.local/bin/guidediff` if present, else `guidediff`) |
-| `GUIDEDIFF_SESSION_ID` | Default owner session ID recorded by `guide put` (falls back to `ORCA_AGENT_SESSION_ID`) |
-| `GUIDEDIFF_DISABLE_ORCA` | Set to `1` to force pure universal mode even when Orca is installed |
-| `ORCA_CLI_COMMAND` | Explicit path to the Orca CLI binary (never falls back to bare `orca` on Linux) |
+| `Mod+P` | Quick-open file |
+| `Mod+B` | Toggle left sidebar |
+| `Mod+.` | Toggle right review notes drawer |
+| `Mod+Shift+Y` | Copy unsent review notes |
+| `j` / `k` (or `]` / `[`) | Next / previous file |
+| `n` / `N` | Next / previous diff hunk |
+| `v` | Toggle `Viewed` on active file |
+| `x` / `z` | Collapse active file card / undo collapse |
+| `c` | Add file-level comment on active file |
+| `r` | Refresh workspace diff and guide |
 
 ---
 
-## Security & Read-Only Guardrails
+## Configuration
 
-- **Zero target-repo writes**: GuideDiff never edits files, stages changes, or mutates Git refs/index in reviewed repositories. Every Git read command runs with `--no-optional-locks` (`GIT_OPTIONAL_LOCKS=0`). Review state lives separately under `~/.local/state/guidediff/`.
-- **Loopback-only binding**: Always binds to `127.0.0.1` (default port `19430`, never `0.0.0.0`).
-- **Host & Origin CSRF protection**: Rejects non-loopback `Host` headers on all `/api/*` routes, blocks cross-site mutations, and enforces exact same-origin (`http://<host>:<port>`) + `application/json` checks on active delivery endpoints (`/api/deliver`, `/api/guide/request`).
+| Environment Variable | Description |
+| --- | --- |
+| `PORT` | Override default server port (`19430`) |
+| `GUIDEDIFF_STATE_DIR` | Override review & guide state directory (default: `~/.local/state/guidediff`) |
+| `GUIDEDIFF_CLI_BIN` | Override CLI command shown in prompts and sync footers (default: `~/.local/bin/guidediff` if present, else `guidediff`) |
+| `GUIDEDIFF_SESSION_ID` | Default owner session ID recorded by `guide put` (falls back to `ORCA_AGENT_SESSION_ID`; pass `--no-session` to omit) |
+| `GUIDEDIFF_DISABLE_ORCA` | Set to `1` to force standalone universal mode even when Orca CLI is installed |
+| `ORCA_CLI_COMMAND` | Explicit path to the Orca CLI binary |
 
 ---
 
-## Development & Verification
+## Security & Read-Only Boundaries
+
+- **Read-only on target repositories**: GuideDiff never edits files, stages hunks, or mutates Git refs/index in reviewed repositories. All Git reads run with `--no-optional-locks` (`GIT_OPTIONAL_LOCKS=0`), and review state is stored separately under `~/.local/state/guidediff/`.
+- **Loopback-only binding**: Always listens on `127.0.0.1` (default port `19430`), never `0.0.0.0`.
+- **Host & Origin CSRF protection**: Rejects non-loopback `Host` headers on `/api/*`, blocks cross-site mutations, and requires exact same-origin (`http://<host>:<port>`) plus `application/json` on `/api/deliver` and `/api/guide/request`.
+
+---
+
+## Development
 
 ```bash
-npm run typecheck
-npm test
-npm run build
+npm run dev:server   # Watch server with tsx
+npm run dev:web      # Vite dev server
+npm run typecheck    # TypeScript check (server + web)
+npm test             # Run Vitest suite
+npm run build        # Build server and web bundles
 ```
 
-See [`docs/design.md`](./docs/design.md) for architecture details and invariants.
+Architecture notes and invariants are documented in [`docs/design.md`](./docs/design.md).
 
 ## License
 

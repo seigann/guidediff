@@ -138,7 +138,7 @@ describe('Loopback & Host/Origin CSRF guard', () => {
     ).toBe(false);
   });
 
-  it('binds strictly to 127.0.0.1, reports v0.4.0, enforces Host on read routes, and rejects cross-origin writes with 403', async () => {
+  it('binds strictly to 127.0.0.1, reports v0.5.0, enforces Host on read routes, and rejects cross-origin writes with 403', async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ord-srv-'));
     tempDirs.push(stateDir);
     const wsDir = await makeDummyGitWorkspace();
@@ -146,7 +146,7 @@ describe('Loopback & Host/Origin CSRF guard', () => {
     running = await startReviewServer({ port: 0, stateDir });
     expect(running.host).toBe('127.0.0.1');
 
-    // Health returns v0.4.0
+    // Health returns v0.5.0
     const health = await rawHttpRequest({
       port: running.port,
       method: 'GET',
@@ -154,7 +154,7 @@ describe('Loopback & Host/Origin CSRF guard', () => {
       headers: { Host: `127.0.0.1:${running.port}` },
     });
     expect(health.status).toBe(200);
-    expect(JSON.parse(health.body).version).toBe('0.4.0');
+    expect(JSON.parse(health.body).version).toBe('0.5.0');
 
     // Non-loopback Host rejected on GET /api/* routes too
     const badReadHost = await rawHttpRequest({
