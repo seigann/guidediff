@@ -1,0 +1,157 @@
+/* ============================================================================
+ * GuideDiff — Modern Rounded VS Code Theme System (v16 Final Spec)
+ * Dark Modern (default) & Light Modern dual theme
+ * ========================================================================== */
+
+:root {
+  /* Core surfaces */
+  --vs-chrome-bg: #161617;
+  --vs-editor-bg: #1e1e1f;
+  --vs-header-bg: #232326;
+  --vs-panel-bg: #1a1a1c;
+  --vs-elevated-bg: #252528;
+  --vs-input-bg: #232325;
+  --vs-input-border: #363639;
+  --vs-empty-diff: #19191b;
+
+  /* Borders */
+  --vs-border: #2b2b2e;
+  --vs-border-subtle: #252528;
+  --vs-border-strong: #3b3b40;
+
+  /* Warm editorial callout */
+  --vs-callout-bg: rgba(218, 165, 76, 0.075);
+  --vs-callout-border: rgba(218, 165, 76, 0.19);
+  --vs-callout-icon: #dfb05c;
+  --vs-callout-title: #e6c27a;
+
+  /* Elevated floating comment card (v16 soft balanced) */
+  --vs-cmt-card-bg: #26282d;
+  --vs-cmt-card-border: #363942;
+  --vs-cmt-card-shadow: 0 3px 12px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.18);
+  --vs-cmt-body-fg: #dadce2;
+  --vs-avatar-bg: rgba(86, 174, 255, 0.16);
+  --vs-avatar-fg: #7ec0ff;
+
+  /* Interaction & accent */
+  --vs-hover: rgba(255, 255, 255, 0.055);
+  --vs-list-active: rgba(255, 255, 255, 0.09);
+  --vs-list-focus: rgba(0, 120, 212, 0.24);
+  --vs-accent: #0078d4;
+  --vs-accent-hover: #1484db;
+  --vs-accent-text: #56aeff;
+  --vs-accent-soft: rgba(0, 120, 212, 0.12);
+  --vs-line-sel-bg: rgba(0, 120, 212, 0.16);
+
+  /* Neutral text hierarchy */
+  --vs-fg-bright: #e6e6e6;
+  --vs-fg: #cccccc;
+  --vs-fg-code: #d4d4d4;
+  --vs-fg-muted: #969696;
+  --vs-fg-dim: #737373;
+
+  /* Soft diff tints & semantic colors */
+  --vs-diff-add-bg: rgba(155, 185, 85, 0.12);
+  --vs-diff-add-gutter: #34a853;
+  --vs-diff-add-text: #73c991;
+
+  --vs-diff-del-bg: rgba(241, 76, 76, 0.12);
+  --vs-diff-del-gutter: #e5534b;
+  --vs-diff-del-text: #e56b65;
+
+  --vs-git-mod: #e2c08d;
+  --vs-tag-must: #e5827d;
+  --vs-tag-must-bg: rgba(229, 83, 75, 0.13);
+  --vs-tag-sug: #7bb8f5;
+  --vs-tag-sug-bg: rgba(0, 120, 212, 0.13);
+  --vs-tag-ask: #dfc088;
+  --vs-tag-ask-bg: rgba(226, 192, 141, 0.13);
+
+  /* Inline code */
+  --vs-inline-bg: rgba(255, 255, 255, 0.065);
+  --vs-inline-code-fg: #dcdde2;
+
+  /* Floating popover / menu shadow */
+  --vs-float-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.24);
+
+  /* Layout metrics & radii */
+  --vs-sb-w: 264px;
+  --vs-sb-pad: 10px;
+  --vs-outer-r: 10px;
+  --vs-ed-pad: 24px;
+  --vs-r-row: 5px;
+  --vs-r-ctrl: 6px;
+  --vs-r-pane: 8px;
+
+  /* Strict dual-font boundary */
+  --vs-ui-font:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI",
+    "Microsoft YaHei", sans-serif;
+  --vs-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, "Cascadia Code", "JetBrains Mono",
+    Consolas, monospace;
+}
+
+:root.light,
+[data-vs-theme="light"] {
+  --vs-chrome-bg: #f3f3f4;
+  --vs-editor-bg: #ffffff;
+  --vs-header-bg: #f8f8fa;
+  --vs-panel-bg: #fafafa;
+  --vs-elevated-bg: #ffffff;
+  --vs-input-bg: #ffffff;
+  --vs-input-border: #d8d8dc;
+  --vs-empty-diff: #f5f5f7;
+
+  --vs-border: #e4e4e7;
+  --vs-border-subtle: #ededf0;
+  --vs-border-strong: #cfcfd6;
+
+  --vs-callout-bg: #fdfaf2;
+  --vs-callout-border: rgba(196, 138, 28, 0.24);
+  --vs-callout-icon: #b57a16;
+  --vs-callout-title: #8c5a0a;
+
+  --vs-cmt-card-bg: #ffffff;
+  --vs-cmt-card-border: #dcdfe6;
+  --vs-cmt-card-shadow: 0 2px 8px rgba(16, 24, 40, 0.065), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --vs-cmt-body-fg: #262a31;
+  --vs-avatar-bg: rgba(0, 95, 184, 0.11);
+  --vs-avatar-fg: #005fb8;
+
+  --vs-hover: rgba(0, 0, 0, 0.045);
+  --vs-list-active: rgba(0, 0, 0, 0.075);
+  --vs-list-focus: rgba(0, 95, 184, 0.12);
+  --vs-accent: #005fb8;
+  --vs-accent-hover: #0052a0;
+  --vs-accent-text: #005fb8;
+  --vs-accent-soft: rgba(0, 95, 184, 0.08);
+  --vs-line-sel-bg: rgba(0, 95, 184, 0.1);
+
+  --vs-fg-bright: #1f1f1f;
+  --vs-fg: #3b3b3b;
+  --vs-fg-code: #24292f;
+  --vs-fg-muted: #666666;
+  --vs-fg-dim: #8a8a8a;
+
+  --vs-diff-add-bg: rgba(155, 185, 85, 0.16);
+  --vs-diff-add-gutter: #2da44e;
+  --vs-diff-add-text: #1a7f37;
+
+  --vs-diff-del-bg: rgba(255, 0, 0, 0.08);
+  --vs-diff-del-gutter: #cf222e;
+  --vs-diff-del-text: #cf222e;
+
+  --vs-git-mod: #946000;
+  --vs-tag-must: #b93832;
+  --vs-tag-must-bg: rgba(207, 34, 46, 0.09);
+  --vs-tag-sug: #005fb8;
+  --vs-tag-sug-bg: rgba(0, 95, 184, 0.09);
+  --vs-tag-ask: #8a5b00;
+  --vs-tag-ask-bg: rgba(154, 103, 0, 0.1);
+
+  --vs-inline-bg: rgba(27, 31, 36, 0.06);
+  --vs-inline-code-fg: #24292f;
+
+  --vs-float-shadow: 0 10px 28px rgba(16, 24, 40, 0.14), 0 2px 6px rgba(16, 24, 40, 0.06);
+}

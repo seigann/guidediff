@@ -117,10 +117,9 @@ export function deleteComment(params: {
   commentId: string;
 }): Promise<{ deleted: boolean; comments: ReviewComment[] }> {
   const q = new URLSearchParams({ ws: params.ws });
-  return apiFetch(
-    `/api/comments/${encodeURIComponent(params.commentId)}?${q.toString()}`,
-    { method: 'DELETE' },
-  );
+  return apiFetch(`/api/comments/${encodeURIComponent(params.commentId)}?${q.toString()}`, {
+    method: 'DELETE',
+  });
 }
 
 export function fetchOrcaTargets(ws: string): Promise<OrcaTargetsResponse> {
@@ -135,9 +134,7 @@ export function deliverNotes(req: DeliverRequest): Promise<DeliverResponse> {
   });
 }
 
-export function requestReviewGuide(
-  req: GuideRequestPayload,
-): Promise<GuideRequestResponse> {
+export function requestReviewGuide(req: GuideRequestPayload): Promise<GuideRequestResponse> {
   return apiFetch('/api/guide/request', {
     method: 'POST',
     body: JSON.stringify(req),

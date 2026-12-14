@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DiffFileSummary } from '../../shared/types.js';
 
@@ -60,6 +61,7 @@ export const DiffMinimap: React.FC<DiffMinimapProps> = ({
     <div
       className="diff-minimap"
       role="slider"
+      tabIndex={0}
       aria-label={t('minimap.ariaLabel')}
       aria-valuemin={0}
       aria-valuemax={100}

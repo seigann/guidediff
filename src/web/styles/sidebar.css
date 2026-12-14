@@ -1,0 +1,444 @@
+/* ============================================================================
+ * Workbench Split & Explorer Sidebar
+ * ========================================================================== */
+
+.vs-workbench {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0 var(--vs-outer-r) 0 0;
+  overflow: hidden;
+}
+.vs-workbench.sidebar-collapsed {
+  padding-left: var(--vs-outer-r);
+}
+
+.vs-sidebar {
+  width: var(--vs-sb-w);
+  flex-shrink: 0;
+  background: var(--vs-chrome-bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.vs-sb-top {
+  padding: 4px var(--vs-sb-pad) 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--vs-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vs-scope-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 2px;
+  background: var(--vs-panel-bg);
+  border: 1px solid var(--vs-border);
+  border-radius: var(--vs-r-ctrl);
+}
+.vs-scope-tabs button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-muted);
+  font-family: inherit;
+  font-size: 12px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.vs-scope-tabs button:hover {
+  color: var(--vs-fg);
+}
+.vs-scope-tabs button.active {
+  background: var(--vs-header-bg);
+  color: var(--vs-fg-bright);
+  font-weight: 500;
+}
+
+.vs-search-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.vs-search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.vs-search-input {
+  width: 100%;
+  height: 28px;
+  background: var(--vs-input-bg);
+  border: 1px solid var(--vs-input-border);
+  border-radius: var(--vs-r-ctrl);
+  padding: 0 24px 0 10px;
+  color: var(--vs-fg-bright);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.vs-search-input::placeholder {
+  color: var(--vs-fg-dim);
+}
+.vs-search-input:focus {
+  border-color: var(--vs-accent);
+}
+.vs-search-clear {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-dim);
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.vs-search-clear:hover {
+  color: var(--vs-fg-bright);
+  background: var(--vs-hover);
+}
+
+.vs-sb-more-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.vs-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 0 14px;
+}
+
+.vs-tree-ch {
+  height: 28px;
+  width: calc(100% - var(--vs-sb-pad) * 2);
+  margin: 1px var(--vs-sb-pad);
+  padding: 0 8px 0 6px;
+  border: none;
+  background: transparent;
+  border-radius: var(--vs-r-row);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--vs-fg);
+  font-size: 13px;
+  text-align: left;
+}
+.vs-tree-ch:hover {
+  background: var(--vs-hover);
+}
+.vs-tree-ch.active {
+  background: var(--vs-list-active);
+  color: var(--vs-fg-bright);
+}
+.vs-tree-chev {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vs-fg-muted);
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+.vs-tree-ch.closed .vs-tree-chev {
+  transform: rotate(-90deg);
+}
+.vs-tree-ch-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vs-tree-ch.active .vs-tree-ch-label {
+  font-weight: 500;
+}
+.vs-tree-count {
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+  flex-shrink: 0;
+}
+
+.vs-tree-children {
+  position: relative;
+  margin-bottom: 4px;
+}
+.vs-tree-children::before {
+  content: "";
+  position: absolute;
+  left: 23px;
+  top: 2px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--vs-border);
+}
+
+.vs-tree-file {
+  height: 27px;
+  margin: 1px var(--vs-sb-pad) 1px 28px;
+  padding: 0 6px 0 8px;
+  border-radius: var(--vs-r-row);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--vs-fg);
+  outline: none;
+}
+.vs-tree-file:hover {
+  background: var(--vs-hover);
+}
+.vs-tree-file.selected {
+  background: var(--vs-list-focus);
+  color: var(--vs-fg-bright);
+  font-weight: 500;
+}
+.vs-tree-file.viewed {
+  color: var(--vs-fg-dim);
+}
+.vs-tree-file.viewed:hover {
+  color: var(--vs-fg-muted);
+}
+
+.vs-file-ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: #4e94ce;
+  opacity: 0.85;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.vs-tree-file.viewed .vs-file-ico {
+  opacity: 0.4;
+}
+
+.vs-tree-repo-hint {
+  font-size: 11px;
+  color: var(--vs-fg-dim);
+  flex-shrink: 0;
+  max-width: 58px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-tree-fname {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vs-tree-fname.drifted {
+  color: var(--vs-git-mod);
+}
+.vs-tree-file.viewed .vs-tree-fname {
+  color: inherit;
+}
+
+.vs-tree-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.vs-tree-cmt-count {
+  font-size: 12px;
+  color: var(--vs-accent-text);
+  padding: 0 2px;
+}
+.vs-tree-stat {
+  color: var(--vs-fg-dim);
+  font-size: 11.5px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.vs-tree-file:hover .vs-tree-stat,
+.vs-tree-file.selected .vs-tree-stat,
+.vs-tree-folder:hover .vs-tree-stat {
+  opacity: 1;
+}
+
+.vs-tree-open-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-dim);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 4px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+.vs-tree-file:hover .vs-tree-open-tab,
+.vs-tree-file:focus-within .vs-tree-open-tab {
+  display: inline-flex;
+}
+.vs-tree-open-tab:hover {
+  background: var(--vs-hover);
+  color: var(--vs-fg-bright);
+}
+
+.vs-git-letter-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 12px;
+  width: 16px;
+  height: 18px;
+  padding: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vs-fg-dim);
+}
+.vs-git-letter-btn:hover {
+  background: var(--vs-hover);
+}
+.vs-git-letter-btn.mod,
+.vs-git-letter-btn.status-modified {
+  color: var(--vs-git-mod);
+}
+.vs-git-letter-btn.ok,
+.vs-git-letter-btn.status-added,
+.vs-git-letter-btn.status-untracked {
+  color: var(--vs-diff-add-text);
+}
+.vs-git-letter-btn.status-deleted {
+  color: var(--vs-diff-del-text);
+}
+.vs-git-letter-btn.status-renamed,
+.vs-git-letter-btn.status-copied {
+  color: var(--vs-accent-text);
+}
+
+/* All changes sidebar tree helpers */
+.vs-branch-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px var(--vs-sb-pad) 6px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--vs-fg-dim);
+}
+.vs-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vs-branch-base {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+.vs-repo-group {
+  margin-bottom: 6px;
+}
+.vs-repo-label {
+  font-weight: 600;
+  color: var(--vs-fg-bright);
+}
+.vs-cat-row {
+  font-size: 12.5px;
+  color: var(--vs-fg-muted);
+}
+.vs-tree-folder {
+  appearance: none;
+  border: none;
+  background: transparent;
+  height: 26px;
+  width: calc(100% - var(--vs-sb-pad) - 10px);
+  margin: 1px var(--vs-sb-pad) 1px 10px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--vs-r-row);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vs-fg-muted);
+  font-size: 12.5px;
+  text-align: left;
+}
+.vs-tree-folder:hover {
+  background: var(--vs-hover);
+  color: var(--vs-fg);
+}
+.vs-tree-folder.viewed {
+  color: var(--vs-fg-dim);
+}
+.vs-folder-ico {
+  color: var(--vs-fg-muted);
+  flex-shrink: 0;
+}
+.vs-all-tree-file {
+  margin-right: var(--vs-sb-pad);
+}
+
+.vs-zero-repos {
+  margin-top: 8px;
+}
+.vs-zero-repo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 18px 3px 28px;
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+}
+.vs-zero-repo-branch {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-empty-hint {
+  padding: 4px 12px 6px 36px;
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+}
+
+.guide-sidebar-empty {
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--vs-fg-muted);
+}
+.guide-sidebar-empty p {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vs-fg-bright);
+}
+.guide-sidebar-empty span {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--vs-fg-dim);
+}

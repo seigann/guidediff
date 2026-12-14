@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Search } from 'lucide-react';
+import type React from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { scoreFileSearch, splitPathParts } from '../../shared/fileTree.js';
 import type { DiffFileSummary } from '../../shared/types.js';
@@ -38,7 +39,9 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
         scored.push({ file: f, score });
       }
     }
-    scored.sort((a, b) => b.score - a.score || a.file.prefixedPath.localeCompare(b.file.prefixedPath));
+    scored.sort(
+      (a, b) => b.score - a.score || a.file.prefixedPath.localeCompare(b.file.prefixedPath),
+    );
     return scored.slice(0, 40).map((s) => s.file);
   }, [files, query]);
 
@@ -93,9 +96,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
         </div>
 
         <div className="quick-open-list">
-          {matches.length === 0 && (
-            <div className="popover-empty">{t('quickOpen.noMatches')}</div>
-          )}
+          {matches.length === 0 && <div className="popover-empty">{t('quickOpen.noMatches')}</div>}
           {matches.map((f, idx) => {
             const { dirPrefix, baseName } = splitPathParts(f.path);
             const isSelected = idx === selectedIdx;
@@ -115,9 +116,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
                 <div className="quick-open-item-right">
                   {f.additions > 0 && <span className="stat-add">+{f.additions}</span>}
                   {f.deletions > 0 && <span className="stat-del">−{f.deletions}</span>}
-                  {f.viewedStatus === 'viewed' && (
-                    <Check size={12} className="success-icon" />
-                  )}
+                  {f.viewedStatus === 'viewed' && <Check size={12} className="success-icon" />}
                 </div>
               </button>
             );

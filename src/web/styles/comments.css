@@ -1,0 +1,350 @@
+/* ============================================================================
+ * Side-Scoped Inline Comment Container & v16 Floating Comment Card
+ * ========================================================================== */
+
+.vs-thread-cell {
+  padding: 12px 18px 16px 14px;
+  background: var(--vs-line-sel-bg);
+  border-bottom: 1px solid var(--vs-border-subtle);
+  font-family: var(--vs-ui-font);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vs-thread-cell.tone-add {
+  background: var(--vs-diff-add-bg);
+}
+.vs-thread-cell.tone-del {
+  background: var(--vs-diff-del-bg);
+}
+.vs-thread-cell.tone-sel {
+  background: var(--vs-line-sel-bg);
+}
+
+.vs-inline-thread-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 720px;
+}
+
+/* Soft balanced floating comment card (v16) */
+.vs-cmt-card {
+  background: var(--vs-cmt-card-bg);
+  border: 1px solid var(--vs-cmt-card-border);
+  border-radius: var(--vs-r-pane);
+  padding: 14px 16px 12px;
+  box-shadow: var(--vs-cmt-card-shadow);
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-family: var(--vs-ui-font);
+}
+.vs-cmt-card.is-sent {
+  opacity: 0.74;
+}
+
+.vs-cmt-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--vs-avatar-bg);
+  color: var(--vs-avatar-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+  user-select: none;
+}
+
+.vs-cmt-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vs-cmt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.vs-cmt-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--vs-fg-dim);
+}
+.vs-cmt-author {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vs-fg-bright);
+}
+.vs-cmt-loc {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.vs-cmt-tag {
+  font-size: 11.5px;
+  padding: 0 6px;
+  height: 19px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  font-weight: 500;
+}
+.vs-cmt-tag.must {
+  background: var(--vs-tag-must-bg);
+  color: var(--vs-tag-must);
+}
+.vs-cmt-tag.sug {
+  background: var(--vs-tag-sug-bg);
+  color: var(--vs-tag-sug);
+}
+.vs-cmt-tag.ask {
+  background: var(--vs-tag-ask-bg);
+  color: var(--vs-tag-ask);
+}
+
+.vs-cmt-state {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--vs-accent-soft);
+  color: var(--vs-accent-text);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.vs-cmt-state.sent {
+  background: var(--vs-diff-add-bg);
+  color: var(--vs-diff-add-text);
+}
+
+.vs-cmt-body {
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: var(--vs-cmt-body-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vs-cmt-foot {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vs-cmt-op-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-dim);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 2px 0;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.vs-cmt-op-btn:hover {
+  color: var(--vs-fg-bright);
+}
+.vs-cmt-op-btn.danger:hover {
+  color: var(--vs-diff-del-text);
+}
+
+/* Floating Comment Composer */
+.vs-composer {
+  background: var(--vs-cmt-card-bg);
+  border: 1px solid var(--vs-border-strong);
+  border-radius: var(--vs-r-pane);
+  padding: 12px 14px;
+  box-shadow: var(--vs-cmt-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-width: 720px;
+  font-family: var(--vs-ui-font);
+}
+.vs-composer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--vs-fg-muted);
+}
+.vs-composer-loc {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vs-fg-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vs-composer-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.vs-tag-chip {
+  appearance: none;
+  border: 1px solid var(--vs-border);
+  background: transparent;
+  color: var(--vs-fg-muted);
+  font-family: inherit;
+  font-size: 12px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.vs-tag-chip:hover {
+  background: var(--vs-hover);
+  color: var(--vs-fg-bright);
+}
+.vs-tag-chip.active.must {
+  border-color: transparent;
+  background: var(--vs-tag-must-bg);
+  color: var(--vs-tag-must);
+}
+.vs-tag-chip.active.sug {
+  border-color: transparent;
+  background: var(--vs-tag-sug-bg);
+  color: var(--vs-tag-sug);
+}
+.vs-tag-chip.active.ask {
+  border-color: transparent;
+  background: var(--vs-tag-ask-bg);
+  color: var(--vs-tag-ask);
+}
+
+.vs-composer textarea {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  background: var(--vs-input-bg);
+  border: 1px solid var(--vs-input-border);
+  border-radius: var(--vs-r-row);
+  padding: 8px 10px;
+  color: var(--vs-fg-bright);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  outline: none;
+}
+.vs-composer textarea::placeholder {
+  color: var(--vs-fg-dim);
+}
+.vs-composer textarea:focus {
+  border-color: var(--vs-accent);
+}
+
+.vs-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+}
+.vs-composer-foot-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vs-composer-link-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-muted);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.vs-composer-link-btn:hover {
+  background: var(--vs-hover);
+  color: var(--vs-fg-bright);
+}
+.vs-composer-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* ============================================================================
+ * Native-Feel VS Code Right-Click Context Menu
+ * ========================================================================== */
+
+.vs-ctx-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 220px;
+  padding: 5px;
+  background: var(--vs-elevated-bg);
+  border: 1px solid var(--vs-border-strong);
+  border-radius: 7px;
+  box-shadow: var(--vs-float-shadow);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  user-select: none;
+}
+.vs-ctx-menu.open {
+  display: flex;
+}
+
+.vs-ctx-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg);
+  font-family: var(--vs-ui-font);
+  font-size: 13px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--vs-r-row);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+.vs-ctx-item:hover {
+  background: var(--vs-accent);
+  color: #ffffff;
+}
+.vs-ctx-item:hover .vs-ctx-meta {
+  color: rgba(255, 255, 255, 0.85);
+}
+.vs-ctx-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.vs-ctx-meta {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+}
+.vs-ctx-sep {
+  height: 1px;
+  background: var(--vs-border);
+  margin: 3px 6px;
+}

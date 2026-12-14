@@ -1,5 +1,5 @@
-import React from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 const MAX_RENDER_CHARS = 4000;
@@ -19,10 +19,10 @@ export function renderInlineProse(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
   let keyIdx = 0;
+  let match = tokenRe.exec(text);
 
-  while ((match = tokenRe.exec(text)) !== null) {
+  while (match !== null) {
     if (match.index > lastIndex) {
       nodes.push(text.slice(lastIndex, match.index));
     }
@@ -39,6 +39,7 @@ export function renderInlineProse(text: string): React.ReactNode[] {
       nodes.push(token);
     }
     lastIndex = match.index + token.length;
+    match = tokenRe.exec(text);
   }
 
   if (lastIndex < text.length) {
@@ -80,8 +81,7 @@ function parseRestrictedProse(raw: string): ProseBlock[] {
     // Callout block: > [!IMPORTANT] or > [!WARNING]
     const calloutMatch = trimmed.match(/^>\s*\[!(IMPORTANT|WARNING)\]\s*(.*)$/i);
     if (calloutMatch) {
-      const tone =
-        calloutMatch[1].toUpperCase() === 'WARNING' ? 'warning' : 'important';
+      const tone = calloutMatch[1].toUpperCase() === 'WARNING' ? 'warning' : 'important';
       const bodyLines: string[] = [];
       if (calloutMatch[2].trim()) {
         bodyLines.push(calloutMatch[2].trim());
@@ -166,9 +166,7 @@ export const SafeGuideProse: React.FC<SafeGuideProseProps> = ({ content }) => {
         }
 
         const defaultLead =
-          block.tone === 'warning'
-            ? t('prose.calloutWarning')
-            : t('prose.calloutImportant');
+          block.tone === 'warning' ? t('prose.calloutWarning') : t('prose.calloutImportant');
         const firstLine = block.lines[0] ?? '';
         const explicitLeadMatch = firstLine.match(
           /^(重点核对|重点关注|注意核对|注意事项|特别注意|注意|提示|Review Focus|Important|Warning|Caution|Watch Out|Note)\s*[：:]\s*(.*)$/i,

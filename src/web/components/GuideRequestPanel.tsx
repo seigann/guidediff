@@ -1,21 +1,8 @@
+import { Bot, CheckCircle2, Copy, RefreshCw, Send, Terminal } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bot,
-  CheckCircle2,
-  Copy,
-  RefreshCw,
-  Send,
-  Terminal,
-} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  buildGuideBriefCommand,
-  buildGuideRequestInstruction,
-} from '../../shared/guideFormat.js';
-import {
-  isTargetKeyStillValid,
-  resolveDefaultTarget,
-} from '../../shared/targetResolution.js';
+import { buildGuideBriefCommand, buildGuideRequestInstruction } from '../../shared/guideFormat.js';
+import { isTargetKeyStillValid, resolveDefaultTarget } from '../../shared/targetResolution.js';
 import type { DiffScope, OrcaTargetsResponse } from '../../shared/types.js';
 import { fetchOrcaTargets, requestReviewGuide } from '../api.js';
 
@@ -73,9 +60,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
       setTargets(res);
     } catch (err) {
       if (signal?.cancelled) return;
-      setError(
-        err instanceof Error ? err.message : t('guideRequest.loadTargetsError'),
-      );
+      setError(err instanceof Error ? err.message : t('guideRequest.loadTargetsError'));
     } finally {
       if (!signal?.cancelled) {
         setLoadingTargets(false);
@@ -158,16 +143,11 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
         scope,
         targetType: resolvedSelection.targetType,
         targetId: resolvedSelection.targetId,
-        chatMode:
-          resolvedSelection.targetType === 'bot'
-            ? resolvedSelection.chatMode
-            : undefined,
+        chatMode: resolvedSelection.targetType === 'bot' ? resolvedSelection.chatMode : undefined,
       });
       setNotifiedLabel(res.targetLabel);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : t('guideRequest.requestFailed'),
-      );
+      setError(err instanceof Error ? err.message : t('guideRequest.requestFailed'));
     } finally {
       setSending(false);
     }
@@ -184,9 +164,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
       : t('guideRequest.notifyGenerateAction');
 
   const copyPromptLabel =
-    variant === 'stale'
-      ? t('guideRequest.copyUpdatePrompt')
-      : t('guideRequest.copyGeneratePrompt');
+    variant === 'stale' ? t('guideRequest.copyUpdatePrompt') : t('guideRequest.copyGeneratePrompt');
 
   return (
     <div
@@ -204,11 +182,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                 <CheckCircle2 size={14} />
                 <span>{t('guideRequest.promptCopiedNotice')}</span>
               </div>
-              <button
-                type="button"
-                className="btn btn-xs"
-                onClick={onRefresh}
-              >
+              <button type="button" className="btn btn-xs" onClick={onRefresh}>
                 <RefreshCw size={11} />
                 {t('guideRequest.refreshBtn')}
               </button>
@@ -226,17 +200,13 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
               <Copy size={13} />
               <span>{copyPromptLabel}</span>
             </button>
-            <span className="guide-select-hint">
-              {t('guideRequest.genericAgentHint')}
-            </span>
+            <span className="guide-select-hint">{t('guideRequest.genericAgentHint')}</span>
           </div>
         </div>
       ) : (
         <div className="guide-request-section">
           <div className="guide-request-header">
-            <span className="drawer-section-heading">
-              {t('guideRequest.selectTargetHeading')}
-            </span>
+            <span className="drawer-section-heading">{t('guideRequest.selectTargetHeading')}</span>
             <button
               type="button"
               className="micro-icon-btn"
@@ -258,15 +228,9 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
             >
               <div className="guide-notified-text">
                 <CheckCircle2 size={14} />
-                <span>
-                  {t('guideRequest.notifiedNotice', { target: notifiedLabel })}
-                </span>
+                <span>{t('guideRequest.notifiedNotice', { target: notifiedLabel })}</span>
               </div>
-              <button
-                type="button"
-                className="btn btn-xs"
-                onClick={onRefresh}
-              >
+              <button type="button" className="btn btn-xs" onClick={onRefresh}>
                 <RefreshCw size={11} />
                 {t('guideRequest.refreshBtn')}
               </button>
@@ -289,9 +253,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                 </div>
                 <div className="target-list guide-target-list">
                   {resolution.orderedSessions.length === 0 ? (
-                    <div className="guide-target-empty">
-                      {t('guideRequest.noActiveSessions')}
-                    </div>
+                    <div className="guide-target-empty">{t('guideRequest.noActiveSessions')}</div>
                   ) : (
                     resolution.orderedSessions.slice(0, 8).map((s) => {
                       const key = `session:${s.orcaSessionId}`;
@@ -343,9 +305,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                 </div>
                 <div className="target-list guide-target-list">
                   {targets.bots.length === 0 ? (
-                    <div className="guide-target-empty">
-                      {t('guideRequest.noBotsAvailable')}
-                    </div>
+                    <div className="guide-target-empty">{t('guideRequest.noBotsAvailable')}</div>
                   ) : (
                     targets.bots.map((b) => {
                       const key = `bot:${b.name}`;
@@ -375,14 +335,9 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                               {b.name}
                             </span>
                             {b.paused ? (
-                              <span className="chip-amber">
-                                {t('guideRequest.pausedBadge')}
-                              </span>
+                              <span className="chip-amber">{t('guideRequest.pausedBadge')}</span>
                             ) : (
-                              <div
-                                className="mini-segmented"
-                                onClick={(e) => e.stopPropagation()}
-                              >
+                              <div className="mini-segmented" onClick={(e) => e.stopPropagation()}>
                                 <button
                                   type="button"
                                   className={`mini-seg-btn ${mode === 'home' ? 'active' : ''}`}
@@ -452,9 +407,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
 
       <div className="guide-cli-box">
         <div className="guide-cli-header">
-          <span className="drawer-section-heading">
-            {t('guideRequest.cliHeading')}
-          </span>
+          <span className="drawer-section-heading">{t('guideRequest.cliHeading')}</span>
           <button
             type="button"
             className="btn btn-xs"

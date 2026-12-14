@@ -1,8 +1,8 @@
-import React from 'react';
 import { ChevronDown, ExternalLink, MessageSquare } from 'lucide-react';
+import type React from 'react';
 import { useTranslation } from 'react-i18next';
-import type { DiffFileSummary, FocusedFileViewMode } from '../../shared/types.js';
 import { splitPathParts } from '../../shared/fileTree.js';
+import type { DiffFileSummary, FocusedFileViewMode } from '../../shared/types.js';
 
 interface FileHeaderBarProps {
   file: DiffFileSummary;
@@ -66,20 +66,16 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
           <span className="vs-file-path">{cleanDir}</span>
         )}
 
-        {(!isCollapsed || mode === 'focused') &&
-          file.oldPath &&
-          file.oldPath !== file.path && (
-            <span
-              className="vs-file-rename"
-              title={t('fileHeader.previousPathTitle', { path: file.oldPath })}
-            >
-              ← {file.oldPath}
-            </span>
-          )}
-
-        {statusTag && (
-          <span className={`vs-file-status status-${file.status}`}>{statusTag}</span>
+        {(!isCollapsed || mode === 'focused') && file.oldPath && file.oldPath !== file.path && (
+          <span
+            className="vs-file-rename"
+            title={t('fileHeader.previousPathTitle', { path: file.oldPath })}
+          >
+            ← {file.oldPath}
+          </span>
         )}
+
+        {statusTag && <span className={`vs-file-status status-${file.status}`}>{statusTag}</span>}
 
         {(isDrifted || isChangedSinceViewed) && !isViewed && (
           <span
@@ -93,10 +89,7 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
         )}
       </div>
 
-      <div
-        className="vs-file-bar-right"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="vs-file-bar-right" onClick={(e) => e.stopPropagation()}>
         {mode === 'focused' && onChangeFocusedViewMode && (
           <div
             className="mini-segmented"
@@ -113,8 +106,7 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
             ).map(([val, label]) => {
               const disabled =
                 (val === 'current' && file.status === 'deleted') ||
-                (val === 'original' &&
-                  (file.status === 'added' || file.status === 'untracked'));
+                (val === 'original' && (file.status === 'added' || file.status === 'untracked'));
               return (
                 <button
                   key={val}
@@ -163,11 +155,7 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
           type="button"
           className={`vs-check-btn ${isViewed ? 'checked' : ''}`}
           onClick={onToggleViewed}
-          title={
-            isViewed
-              ? t('fileHeader.unmarkViewedTitle')
-              : t('fileHeader.markViewedTitle')
-          }
+          title={isViewed ? t('fileHeader.unmarkViewedTitle') : t('fileHeader.markViewedTitle')}
           data-testid={`header-viewed-${file.id}`}
         >
           {isViewed ? t('fileHeader.viewedLabel') : t('fileHeader.markViewedLabel')}

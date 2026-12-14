@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>GuideDiff</title>
     <script>
-      (function () {
+      (() => {
         try {
-          var raw = localStorage.getItem('guidediff:prefs:v1');
-          var theme = raw ? JSON.parse(raw).theme : 'dark';
+          const raw = localStorage.getItem('guidediff:prefs:v1');
+          const theme = raw ? JSON.parse(raw).theme : 'dark';
           if (theme === 'light') {
             document.documentElement.classList.add('light');
             document.documentElement.dataset.vsTheme = 'light';
@@ -17,26 +17,26 @@
             document.documentElement.dataset.vsTheme = 'dark';
             document.documentElement.style.colorScheme = 'dark';
           }
-        } catch (e) {
+        } catch {
           document.documentElement.dataset.vsTheme = 'dark';
           document.documentElement.style.colorScheme = 'dark';
         }
         try {
-          var norm = function (v) {
+          const norm = (v) => {
             if (!v) return null;
-            var s = String(v).trim().toLowerCase().replace(/_/g, '-');
+            const s = String(v).trim().toLowerCase().replace(/_/g, '-');
             if (s === 'zh' || s.indexOf('zh-') === 0) return 'zh-CN';
             if (s === 'en' || s.indexOf('en-') === 0) return 'en';
             return null;
           };
-          var params = new URLSearchParams(window.location.search);
-          var lang =
+          const params = new URLSearchParams(window.location.search);
+          const lang =
             norm(params.get('lang')) ||
             norm(localStorage.getItem('guidediff.locale')) ||
             norm(navigator.language) ||
             'en';
           document.documentElement.lang = lang;
-        } catch (e) {
+        } catch {
           document.documentElement.lang = 'en';
         }
       })();

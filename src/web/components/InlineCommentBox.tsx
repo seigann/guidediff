@@ -1,17 +1,15 @@
-import React, { useState } from 'react';
 import { Code2 } from 'lucide-react';
+import type React from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  isCommentUnsent,
-  isFileLevelComment,
-} from '../../shared/commentFormat.js';
+import { isCommentUnsent, isFileLevelComment } from '../../shared/commentFormat.js';
 import type { CommentSide, ReviewComment } from '../../shared/types.js';
 import {
   COMMENT_TAGS,
+  type CommentIntentTag,
   encodeCommentTag,
   getCommentTagMeta,
   parseCommentTag,
-  type CommentIntentTag,
 } from '../commentTags.js';
 import { renderInlineProse } from './SafeGuideProse.js';
 
@@ -97,9 +95,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
                       key={tagOpt.key}
                       type="button"
                       className={`vs-tag-chip ${editTag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
-                      onClick={() =>
-                        setEditTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))
-                      }
+                      onClick={() => setEditTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))}
                     >
                       {t(tagOpt.labelKey)}
                     </button>
@@ -126,11 +122,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               <div className="vs-composer-foot">
                 <span>{t('comments.backtickHint')}</span>
                 <div className="vs-composer-btns">
-                  <button
-                    type="button"
-                    className="vs-btn-ghost"
-                    onClick={() => setEditingId(null)}
-                  >
+                  <button type="button" className="vs-btn-ghost" onClick={() => setEditingId(null)}>
                     {t('comments.cancel')}
                   </button>
                   <button
@@ -179,9 +171,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
                     {sideLabel}
                   </span>
                   {tagMeta && (
-                    <span className={`vs-cmt-tag ${tagMeta.cls}`}>
-                      {t(tagMeta.labelKey)}
-                    </span>
+                    <span className={`vs-cmt-tag ${tagMeta.cls}`}>{t(tagMeta.labelKey)}</span>
                   )}
                 </span>
                 <span
@@ -199,19 +189,11 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               <div className="vs-cmt-body">{renderInlineProse(parsed.text)}</div>
 
               <div className="vs-cmt-foot">
-                <button
-                  type="button"
-                  className="vs-cmt-op-btn"
-                  onClick={() => startEdit(c)}
-                >
+                <button type="button" className="vs-cmt-op-btn" onClick={() => startEdit(c)}>
                   {t('comments.edit')}
                 </button>
                 {onCopy && (
-                  <button
-                    type="button"
-                    className="vs-cmt-op-btn"
-                    onClick={() => onCopy(c.body)}
-                  >
+                  <button type="button" className="vs-cmt-op-btn" onClick={() => onCopy(c.body)}>
                     {t('comments.copy')}
                   </button>
                 )}

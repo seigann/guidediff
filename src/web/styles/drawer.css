@@ -1,0 +1,710 @@
+/* ============================================================================
+ * Right Rounded Comments & Orca Delivery Drawer (8px radius, 356px)
+ * ========================================================================== */
+
+.vs-drawer {
+  width: 356px;
+  flex-shrink: 0;
+  margin-left: 8px;
+  background: var(--vs-editor-bg);
+  border: 1px solid var(--vs-border);
+  border-radius: var(--vs-r-pane);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.vs-drawer-head {
+  height: 40px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--vs-border);
+  background: var(--vs-panel-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vs-drawer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.vs-drawer-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-muted);
+  font-family: inherit;
+  font-size: 13px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--vs-r-row);
+  cursor: pointer;
+}
+.vs-drawer-tab:hover {
+  color: var(--vs-fg);
+  background: var(--vs-hover);
+}
+.vs-drawer-tab.active {
+  background: var(--vs-list-active);
+  color: var(--vs-fg-bright);
+  font-weight: 500;
+}
+
+.vs-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vs-add-global-btn {
+  width: 100%;
+  height: 30px;
+}
+
+.vs-drawer-empty {
+  font-size: 12.5px;
+  color: var(--vs-fg-dim);
+  text-align: center;
+  padding: 28px 12px;
+  line-height: 1.65;
+}
+
+.vs-drawer-item {
+  border: 1px solid var(--vs-border);
+  background: var(--vs-panel-bg);
+  border-radius: var(--vs-r-ctrl);
+  padding: 9px 11px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+.vs-drawer-item:hover {
+  border-color: var(--vs-border-strong);
+  background: var(--vs-hover);
+}
+.vs-drawer-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.vs-drawer-item-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.vs-drawer-item-file {
+  font-weight: 500;
+  color: var(--vs-fg-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vs-drawer-item-body {
+  font-size: 13px;
+  line-height: 1.58;
+  color: var(--vs-fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.vs-drawer-item-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 1px;
+}
+
+.vs-md-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--vs-border);
+  border-radius: var(--vs-r-ctrl);
+  background: var(--vs-panel-bg);
+  font-family: var(--vs-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--vs-fg-code);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.vs-drawer-foot {
+  flex-shrink: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--vs-border);
+  background: var(--vs-panel-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.drawer-full-btn {
+  width: 100%;
+}
+
+/* Delivery & GuideRequestPanel shared elements */
+.deliver-toolbar,
+.guide-request-header,
+.guide-cli-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.drawer-section-heading {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vs-fg-muted);
+}
+.deliver-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.deliver-sync-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--vs-border);
+  border-radius: var(--vs-r-ctrl);
+  background: var(--vs-panel-bg);
+  font-size: 12px;
+  color: var(--vs-fg);
+}
+.deliver-sync-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.target-card {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--vs-r-ctrl);
+  border: 1px solid var(--vs-border);
+  background: var(--vs-panel-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+.target-card:hover:not(.disabled) {
+  border-color: var(--vs-border-strong);
+  background: var(--vs-hover);
+}
+.target-card.selected {
+  border-color: var(--vs-accent);
+  background: var(--vs-accent-soft);
+}
+.target-card.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.target-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.target-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--vs-fg-bright);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.target-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.target-card-sub {
+  font-size: 11.5px;
+  color: var(--vs-fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-toggle-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-muted);
+  font-size: 12px;
+  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+}
+.preview-toggle-btn:hover {
+  color: var(--vs-fg-bright);
+}
+
+.alert-box {
+  padding: 8px 10px;
+  border-radius: var(--vs-r-ctrl);
+  font-size: 12px;
+  line-height: 1.55;
+  border: 1px solid var(--vs-border);
+  background: var(--vs-panel-bg);
+  color: var(--vs-fg);
+}
+.alert-box.danger {
+  border-color: rgba(229, 83, 75, 0.35);
+  background: var(--vs-diff-del-bg);
+  color: var(--vs-diff-del-text);
+}
+.alert-box.amber {
+  border-color: var(--vs-callout-border);
+  background: var(--vs-callout-bg);
+  color: var(--vs-callout-title);
+}
+.alert-box.success {
+  border-color: rgba(52, 168, 83, 0.3);
+  background: var(--vs-diff-add-bg);
+  color: var(--vs-diff-add-text);
+}
+
+.guide-select-hint {
+  font-size: 12px;
+  color: var(--vs-fg-muted);
+}
+
+/* Guide empty state & Request Panel */
+.guide-empty-scroll {
+  padding: 36px var(--vs-ed-pad);
+}
+.guide-empty-card {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 22px 24px;
+  border: 1px solid var(--vs-border);
+  border-radius: var(--vs-r-pane);
+  background: var(--vs-panel-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.guide-empty-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.guide-empty-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--vs-r-pane);
+  background: var(--vs-accent-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.guide-empty-card-head h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--vs-fg-bright);
+}
+.guide-empty-card-head p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--vs-fg-muted);
+}
+
+.guide-request-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.guide-request-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-notified-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.guide-notified-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.guide-target-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.guide-target-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.guide-target-col-title {
+  font-size: 12px;
+  color: var(--vs-fg-muted);
+  font-weight: 500;
+}
+.guide-target-list {
+  max-height: 220px;
+  overflow-y: auto;
+}
+.guide-target-empty {
+  padding: 12px;
+  border: 1px dashed var(--vs-border);
+  border-radius: var(--vs-r-ctrl);
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+  text-align: center;
+}
+.guide-request-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.guide-cli-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--vs-border-subtle);
+}
+.guide-cli-code {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--vs-border);
+  border-radius: var(--vs-r-ctrl);
+  background: var(--vs-editor-bg);
+  font-family: var(--vs-mono);
+  font-size: 12px;
+  color: var(--vs-fg-code);
+  overflow-x: auto;
+}
+
+/* ============================================================================
+ * Diff Minimap (All Changes Mode)
+ * ========================================================================== */
+
+.diff-minimap {
+  width: 24px;
+  flex-shrink: 0;
+  position: relative;
+  border-left: 1px solid var(--vs-border-subtle);
+  background: var(--vs-panel-bg);
+  cursor: pointer;
+  user-select: none;
+}
+.minimap-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--vs-hover);
+  border-top: 1px solid var(--vs-border-strong);
+  border-bottom: 1px solid var(--vs-border-strong);
+  pointer-events: none;
+}
+.minimap-seg {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  opacity: 0.72;
+}
+.minimap-seg.viewed {
+  opacity: 0.28;
+}
+.minimap-seg.active {
+  opacity: 1;
+}
+.minimap-bar-add {
+  display: block;
+  width: 100%;
+  background: var(--vs-diff-add-gutter);
+  border-radius: 1px;
+}
+.minimap-bar-del {
+  display: block;
+  width: 100%;
+  background: var(--vs-diff-del-gutter);
+  border-radius: 1px;
+}
+
+/* ============================================================================
+ * Quick Open Modal (Mod+P)
+ * ========================================================================== */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10vh;
+}
+.quick-open-panel {
+  width: min(600px, calc(100vw - 32px));
+  background: var(--vs-elevated-bg);
+  border: 1px solid var(--vs-border-strong);
+  border-radius: var(--vs-r-pane);
+  box-shadow: var(--vs-float-shadow);
+  overflow: hidden;
+}
+.quick-open-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--vs-border);
+}
+.quick-open-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg-bright);
+  font-size: 13.5px;
+  outline: none;
+}
+.quick-open-input::placeholder {
+  color: var(--vs-fg-dim);
+}
+.kbd-pill {
+  font-size: 11px;
+  color: var(--vs-fg-dim);
+  border: 1px solid var(--vs-border);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.quick-open-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.quick-open-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--vs-r-row);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+}
+.quick-open-item:hover,
+.quick-open-item.selected {
+  background: var(--vs-list-focus);
+}
+.quick-open-item-left {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.file-path-base {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vs-fg-bright);
+  white-space: nowrap;
+}
+.file-path-dir {
+  font-size: 12px;
+  color: var(--vs-fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick-open-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * Empty / Error States, Status Bar (26px) & Floating Toast
+ * ========================================================================== */
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--vs-fg-muted);
+}
+.empty-state h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--vs-fg-bright);
+}
+.empty-state p {
+  margin: 0;
+  max-width: 480px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.error-title {
+  color: var(--vs-diff-del-text) !important;
+}
+.mono-error {
+  font-family: var(--vs-mono);
+  font-size: 12px;
+  color: var(--vs-fg-muted);
+}
+
+.vs-statusbar {
+  height: 26px;
+  flex-shrink: 0;
+  background: var(--vs-chrome-bg);
+  padding: 0 var(--vs-outer-r) 0 var(--vs-sb-pad);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--vs-fg-muted);
+  user-select: none;
+}
+.vs-status-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.vs-status-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.vs-status-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.vs-status-btn:hover {
+  background: var(--vs-hover);
+  color: var(--vs-fg-bright);
+}
+
+.vs-toast {
+  position: fixed;
+  bottom: 36px;
+  right: 20px;
+  z-index: 95;
+  background: var(--vs-elevated-bg);
+  border: 1px solid var(--vs-border-strong);
+  color: var(--vs-fg-bright);
+  font-size: 12.5px;
+  padding: 7px 13px;
+  border-radius: var(--vs-r-ctrl);
+  box-shadow: var(--vs-float-shadow);
+  pointer-events: none;
+}
+.vs-toast.error {
+  border-color: rgba(229, 83, 75, 0.45);
+  color: var(--vs-diff-del-text);
+}
+
+/* ============================================================================
+ * Responsive Refinements
+ * ========================================================================== */
+
+@media (max-width: 980px) {
+  :root {
+    --vs-sb-w: 224px;
+    --vs-ed-pad: 16px;
+  }
+  .vs-drawer {
+    width: 300px;
+  }
+  .guide-target-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .vs-sidebar {
+    position: absolute;
+    left: 0;
+    top: 38px;
+    bottom: 26px;
+    z-index: 20;
+    box-shadow: 6px 0 24px rgba(0, 0, 0, 0.4);
+  }
+  .vs-drawer {
+    position: absolute;
+    right: 8px;
+    top: 38px;
+    bottom: 26px;
+    z-index: 25;
+    box-shadow: -6px 0 24px rgba(0, 0, 0, 0.35);
+    margin-left: 0;
+  }
+  .vs-title-left {
+    width: auto;
+  }
+  .vs-workbench {
+    padding: 0 8px;
+  }
+}

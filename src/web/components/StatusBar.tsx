@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   DiffViewMode,
@@ -92,9 +92,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           title={t('statusBar.toggleDiffStyleTitle')}
           data-testid="status-diff-btn"
         >
-          {diffStyle === 'split'
-            ? t('statusBar.splitDiff')
-            : t('statusBar.unifiedDiff')}
+          {diffStyle === 'split' ? t('statusBar.splitDiff') : t('statusBar.unifiedDiff')}
         </button>
       </div>
     </footer>

@@ -1,8 +1,8 @@
-import React from 'react';
 import { X } from 'lucide-react';
+import type React from 'react';
 import { useTranslation } from 'react-i18next';
-import type { DiffFileSummary, StreamMode } from '../../shared/types.js';
 import { splitPathParts } from '../../shared/fileTree.js';
+import type { DiffFileSummary, StreamMode } from '../../shared/types.js';
 
 interface TabStripProps {
   streamMode: StreamMode;
@@ -100,9 +100,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
             data-testid={`tab-file-${fileId}`}
           >
             <span className="vs-file-tab-label">
-              {labelPrefix && (
-                <span className="vs-file-tab-repo">{labelPrefix}</span>
-              )}
+              {labelPrefix && <span className="vs-file-tab-repo">{labelPrefix}</span>}
               <span>{baseName}</span>
             </span>
             <button

@@ -1,0 +1,589 @@
+import {
+  type FileContents,
+  type FileDiffMetadata,
+  parsePatchFiles,
+  type SelectedLineRange,
+} from '@pierre/diffs';
+import {
+  type FileDiffOptions,
+  type FileOptions,
+  File as PierreFile,
+  FileDiff as PierreFileDiff,
+} from '@pierre/diffs/react';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { splitPathParts } from '../../../shared/fileTree.js';
+import type {
+  CommentSide,
+  DiffFileSummary,
+  FocusedFileViewMode,
+  ReviewComment,
+  ThemeMode,
+} from '../../../shared/types.js';
+import { buildDiffUnsafeCSS } from '../../diffWorker.js';
+import type { DiffDisplayOptions } from '../../preferences.js';
+import { CommentComposer, CommentThread, type HoveredCommentRange } from '../InlineCommentBox.js';
+import {
+  buildDiffAnnotations,
+  buildFallbackPatch,
+  buildLineToneMap,
+  buildSingleFileAnnotations,
+  extractLinesSnippet,
+  fromAnnotationSide,
+  toSelectedLineRange,
+} from './annotationMapper.js';
+import { DiffContextMenu } from './DiffContextMenu.js';
+import { applySplitSelectionLock, resolveContextMenuTarget } from './selectionLock.js';
+import type {
+  AnnotationPayload,
+  ContextMenuState,
+  DraftLineSelection,
+  FlashLineTarget,
+} from './types.js';
+
+export type { DraftLineSelection, FlashLineTarget } from './types.js';
+
+interface PierreDiffViewProps {
+  file: DiffFileSummary;
+  viewMode: FocusedFileViewMode;
+  theme: ThemeMode;
+  diffOptions: DiffDisplayOptions;
+  comments: ReviewComment[];
+  fileCommentNonce: number;
+  flashLineTarget?: FlashLineTarget | null;
+  newFileText?: string | null;
+  oldFileText?: string | null;
+  loadingFileText?: boolean;
+  onLoadBothSides: (
+    file: DiffFileSummary,
+  ) => Promise<{ oldText: string | null; newText: string | null }>;
+  onCreateComment: (params: {
+    side: CommentSide;
+    startLine: number;
+    endLine: number;
+    codeSnippet: string;
+    body: string;
+  }) => Promise<void>;
+  onEditComment: (commentId: string, body: string) => Promise<void>;
+  onDeleteComment: (commentId: string) => Promise<void>;
+  onCopyText?: (text: string) => void;
+}
+
+export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
+  file,
+  viewMode,
+  theme,
+  diffOptions,
+  comments,
+  fileCommentNonce,
+  flashLineTarget,
+  newFileText,
+  oldFileText,
+  loadingFileText = false,
+  onLoadBothSides,
+  onCreateComment,
+  onEditComment,
+  onDeleteComment,
+  onCopyText,
+}) => {
+  const { t } = useTranslation();
+  const [draftSelection, setDraftSelection] = useState<DraftLineSelection | null>(null);
+  const [hoveredRange, setHoveredRange] = useState<HoveredCommentRange | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const [lastSeenNonce, setLastSeenNonce] = useState(fileCommentNonce);
+
+  const hostWrapRef = useRef<HTMLDivElement | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const { baseName } = useMemo(() => splitPathParts(file.path), [file.path]);
+
+  useEffect(() => {
+    if (fileCommentNonce > lastSeenNonce) {
+      setLastSeenNonce(fileCommentNonce);
+      setDraftSelection({ side: 'new', startLine: 0, endLine: 0, isFileLevel: true });
+    }
+  }, [fileCommentNonce, lastSeenNonce]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onMouseDown = (e: MouseEvent) => {
+      if (ctxMenuRef.current?.contains(e.target as Node)) return;
+      close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [ctxMenu]);
+
+  const lineToneMap = useMemo(() => buildLineToneMap(file), [file]);
+
+  const fileLevelComments = useMemo(
+    () => comments.filter((c) => c.startLine === 0 && c.endLine === 0),
+    [comments],
+  );
+  const lineComments = useMemo(
+    () => comments.filter((c) => !(c.startLine === 0 && c.endLine === 0)),
+    [comments],
+  );
+
+  // Sync hover-range highlight onto matching shadow DOM lines right above comment cards
+  useEffect(() => {
+    const sr = hostWrapRef.current?.querySelector('diffs-container')?.shadowRoot;
+    if (!sr) return;
+
+    for (const el of sr.querySelectorAll('[data-cmt-hover]')) {
+      el.removeAttribute('data-cmt-hover');
+    }
+    if (!hoveredRange) return;
+
+    const isSplit = viewMode === 'diff' && diffOptions.diffStyle === 'split';
+    const scopeEl: ParentNode = isSplit
+      ? (sr.querySelector(hoveredRange.side === 'old' ? '[data-deletions]' : '[data-additions]') ??
+        sr)
+      : sr;
+
+    for (let ln = hoveredRange.startLine; ln <= hoveredRange.endLine; ln += 1) {
+      const nodes = [
+        ...scopeEl.querySelectorAll<HTMLElement>(`[data-line="${ln}"]`),
+        ...scopeEl.querySelectorAll<HTMLElement>(`[data-column-number="${ln}"]`),
+      ];
+      for (const node of nodes) {
+        if (!isSplit && viewMode === 'diff') {
+          const lt = node.getAttribute('data-line-type');
+          if (hoveredRange.side === 'old' && lt === 'change-addition') continue;
+          if (hoveredRange.side === 'new' && lt === 'change-deletion') continue;
+        }
+        node.setAttribute('data-cmt-hover', '');
+      }
+    }
+  }, [hoveredRange, viewMode, diffOptions.diffStyle]);
+
+  // Handle jump-to-line & flash animation triggered from the right drawer
+  useEffect(() => {
+    if (!flashLineTarget || flashLineTarget.fileId !== file.id) return;
+    let cancelled = false;
+    let cleanupTimer: number | undefined;
+    let retryTimer: number | undefined;
+
+    const attemptFlash = (attempt: number) => {
+      if (cancelled) return;
+      const sr = hostWrapRef.current?.querySelector('diffs-container')?.shadowRoot;
+      if (!sr) {
+        if (attempt < 12) retryTimer = window.setTimeout(() => attemptFlash(attempt + 1), 60);
+        return;
+      }
+
+      const isSplit = viewMode === 'diff' && diffOptions.diffStyle === 'split';
+      const scopeEl: ParentNode = isSplit
+        ? (sr.querySelector(
+            flashLineTarget.side === 'old' ? '[data-deletions]' : '[data-additions]',
+          ) ?? sr)
+        : sr;
+
+      const targetLineEl = scopeEl.querySelector<HTMLElement>(
+        `[data-line="${flashLineTarget.line}"]`,
+      );
+      const targetNumEl = scopeEl.querySelector<HTMLElement>(
+        `[data-column-number="${flashLineTarget.line}"]`,
+      );
+
+      if (!targetLineEl) {
+        if (attempt < 12) retryTimer = window.setTimeout(() => attemptFlash(attempt + 1), 60);
+        return;
+      }
+
+      targetLineEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetLineEl.removeAttribute('data-cmt-flash');
+      targetNumEl?.removeAttribute('data-cmt-flash');
+      void targetLineEl.offsetWidth;
+      targetLineEl.setAttribute('data-cmt-flash', '');
+      targetNumEl?.setAttribute('data-cmt-flash', '');
+
+      cleanupTimer = window.setTimeout(() => {
+        targetLineEl.removeAttribute('data-cmt-flash');
+        targetNumEl?.removeAttribute('data-cmt-flash');
+      }, 1300);
+    };
+
+    requestAnimationFrame(() => attemptFlash(0));
+
+    return () => {
+      cancelled = true;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+      if (cleanupTimer !== undefined) window.clearTimeout(cleanupTimer);
+    };
+  }, [flashLineTarget, file.id, viewMode, diffOptions.diffStyle]);
+
+  const parsedFileDiff = useMemo<FileDiffMetadata | null>(() => {
+    const patchText = buildFallbackPatch(file);
+    if (!patchText.trim()) return null;
+    try {
+      const patches = parsePatchFiles(patchText, {
+        cacheKeyPrefix: `${file.id}:${file.fingerprint}`,
+      });
+      return patches[0]?.files[0] ?? null;
+    } catch {
+      return null;
+    }
+  }, [file]);
+
+  const unsafeCSS = useMemo(
+    () =>
+      buildDiffUnsafeCSS({
+        theme,
+        bgIntensity: diffOptions.bgIntensity,
+        tabSize: diffOptions.tabSize,
+      }),
+    [theme, diffOptions.bgIntensity, diffOptions.tabSize],
+  );
+
+  const handleRangeCommit = useCallback((range: SelectedLineRange | null) => {
+    if (!range) return;
+    const startLine = Math.min(range.start, range.end);
+    const endLine = Math.max(range.start, range.end);
+    if (startLine <= 0) return;
+    setDraftSelection({
+      side: fromAnnotationSide(range.endSide ?? range.side),
+      startLine,
+      endLine,
+      isFileLevel: false,
+    });
+  }, []);
+
+  const loadDiffFiles = useCallback(async () => {
+    const { oldText, newText } = await onLoadBothSides(file);
+    if (file.status === 'renamed' && file.additions === 0 && file.deletions === 0) {
+      return {
+        oldFile: null,
+        newFile: {
+          name: file.path,
+          contents: newText ?? '',
+          cacheKey: `${file.id}:new:${file.fingerprint}`,
+        },
+      };
+    }
+    return {
+      oldFile: {
+        name: file.oldPath || file.path,
+        contents: oldText ?? '',
+        cacheKey: `${file.id}:old:${file.fingerprint}`,
+      },
+      newFile: {
+        name: file.path,
+        contents: newText ?? '',
+        cacheKey: `${file.id}:new:${file.fingerprint}`,
+      },
+    };
+  }, [file, onLoadBothSides]);
+
+  const diffComponentOptions = useMemo<FileDiffOptions<AnnotationPayload, undefined>>(
+    () => ({
+      theme: { dark: 'dark-plus', light: 'light-plus' },
+      themeType: theme,
+      diffStyle: diffOptions.diffStyle,
+      diffIndicators: diffOptions.diffIndicators,
+      lineDiffType: diffOptions.lineDiffType,
+      overflow: diffOptions.overflow,
+      disableLineNumbers: !diffOptions.showLineNumbers,
+      disableBackground: diffOptions.bgIntensity === 'off',
+      disableFileHeader: true,
+      expandUnchanged: diffOptions.expandUnchanged,
+      hunkSeparators: 'line-info',
+      expansionLineCount: 25,
+      lineHoverHighlight: 'both',
+      enableGutterUtility: true,
+      enableLineSelection: true,
+      onGutterUtilityClick: handleRangeCommit,
+      onLineSelectionEnd: handleRangeCommit,
+      loadDiffFiles,
+      unsafeCSS,
+    }),
+    [theme, diffOptions, handleRangeCommit, loadDiffFiles, unsafeCSS],
+  );
+
+  const fileComponentOptions = useMemo<FileOptions<AnnotationPayload, undefined>>(
+    () => ({
+      theme: { dark: 'dark-plus', light: 'light-plus' },
+      themeType: theme,
+      overflow: diffOptions.overflow,
+      disableLineNumbers: !diffOptions.showLineNumbers,
+      disableFileHeader: true,
+      lineHoverHighlight: 'both',
+      enableGutterUtility: true,
+      enableLineSelection: true,
+      onGutterUtilityClick: (range) => {
+        const startLine = Math.min(range.start, range.end);
+        const endLine = Math.max(range.start, range.end);
+        if (startLine <= 0) return;
+        setDraftSelection({
+          side: viewMode === 'original' ? 'old' : 'new',
+          startLine,
+          endLine,
+          isFileLevel: false,
+        });
+      },
+      onLineSelectionEnd: (range) => {
+        if (!range) return;
+        const startLine = Math.min(range.start, range.end);
+        const endLine = Math.max(range.start, range.end);
+        if (startLine <= 0) return;
+        setDraftSelection({
+          side: viewMode === 'original' ? 'old' : 'new',
+          startLine,
+          endLine,
+          isFileLevel: false,
+        });
+      },
+      unsafeCSS,
+    }),
+    [theme, diffOptions.overflow, diffOptions.showLineNumbers, viewMode, unsafeCSS],
+  );
+
+  const diffAnnotations = useMemo(
+    () => buildDiffAnnotations({ lineComments, draftSelection, lineToneMap }),
+    [lineComments, draftSelection, lineToneMap],
+  );
+
+  const singleFileAnnotations = useMemo(
+    () => buildSingleFileAnnotations({ lineComments, draftSelection, viewMode }),
+    [lineComments, draftSelection, viewMode],
+  );
+
+  const selectedLinesProp = useMemo(() => toSelectedLineRange(draftSelection), [draftSelection]);
+
+  const handleHostPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    applySplitSelectionLock(hostWrapRef.current, e.nativeEvent.composedPath());
+  }, []);
+
+  const handleHostContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const next = resolveContextMenuTarget({
+        hostWrap: hostWrapRef.current,
+        composedPath: e.nativeEvent.composedPath(),
+        clientX: e.clientX,
+        clientY: e.clientY,
+        viewMode,
+      });
+      if (!next) return;
+      e.preventDefault();
+      setCtxMenu(next);
+    },
+    [viewMode],
+  );
+
+  const renderAnnotationSlot = useCallback(
+    (payload: AnnotationPayload) => {
+      const snippetInfo = payload.composer
+        ? extractLinesSnippet(file, payload.composer, newFileText, oldFileText)
+        : null;
+
+      return (
+        <div className={`vs-thread-cell tone-${payload.tone}`} data-testid="inline-annotation-slot">
+          {payload.comments.length > 0 && (
+            <CommentThread
+              comments={payload.comments}
+              fileName={baseName}
+              onEdit={onEditComment}
+              onDelete={onDeleteComment}
+              onCopy={onCopyText}
+              onHoverRange={setHoveredRange}
+            />
+          )}
+          {payload.composer && (
+            <CommentComposer
+              fileName={baseName}
+              side={payload.composer.side}
+              startLine={payload.composer.startLine}
+              endLine={payload.composer.endLine}
+              isFileLevel={payload.composer.isFileLevel}
+              suggestedCode={snippetInfo?.raw}
+              onCancel={() => setDraftSelection(null)}
+              onSubmit={async (body) => {
+                const sel = payload.composer!;
+                await onCreateComment({
+                  side: sel.side,
+                  startLine: sel.startLine,
+                  endLine: sel.endLine,
+                  codeSnippet: snippetInfo?.formatted ?? '',
+                  body,
+                });
+                setDraftSelection(null);
+              }}
+            />
+          )}
+        </div>
+      );
+    },
+    [
+      file,
+      baseName,
+      newFileText,
+      oldFileText,
+      onCreateComment,
+      onDeleteComment,
+      onEditComment,
+      onCopyText,
+    ],
+  );
+
+  const showFileThreads = fileLevelComments.length > 0 || Boolean(draftSelection?.isFileLevel);
+
+  const fileThreadsBlock = showFileThreads ? (
+    <div className="vs-file-threads" data-testid={`file-threads-${file.id}`}>
+      {fileLevelComments.length > 0 && (
+        <CommentThread
+          comments={fileLevelComments}
+          fileName={baseName}
+          onEdit={onEditComment}
+          onDelete={onDeleteComment}
+          onCopy={onCopyText}
+        />
+      )}
+      {draftSelection?.isFileLevel && (
+        <CommentComposer
+          fileName={baseName}
+          side="new"
+          startLine={0}
+          endLine={0}
+          isFileLevel
+          onCancel={() => setDraftSelection(null)}
+          onSubmit={async (body) => {
+            await onCreateComment({
+              side: 'new',
+              startLine: 0,
+              endLine: 0,
+              codeSnippet: '',
+              body,
+            });
+            setDraftSelection(null);
+          }}
+        />
+      )}
+    </div>
+  ) : null;
+
+  const contextMenuNode = ctxMenu ? (
+    <DiffContextMenu
+      menu={ctxMenu}
+      menuRef={ctxMenuRef}
+      onAddComment={(target) => {
+        setCtxMenu(null);
+        window.getSelection()?.removeAllRanges();
+        setDraftSelection({
+          side: target.side,
+          startLine: target.startLine,
+          endLine: target.endLine,
+          isFileLevel: false,
+        });
+      }}
+      onCopyCode={(txt) => {
+        setCtxMenu(null);
+        if (txt) onCopyText?.(txt);
+      }}
+    />
+  ) : null;
+
+  if (viewMode === 'current' || viewMode === 'original') {
+    const text = viewMode === 'current' ? newFileText : oldFileText;
+    if (loadingFileText && text == null) {
+      return (
+        <>
+          {fileThreadsBlock}
+          <div className="diff-placeholder">
+            <span>
+              {viewMode === 'current'
+                ? t('diffView.loadingCurrentFile')
+                : t('diffView.loadingOriginalFile')}
+            </span>
+          </div>
+        </>
+      );
+    }
+    if (!text) {
+      return (
+        <>
+          {fileThreadsBlock}
+          <div className="diff-placeholder">
+            <span>
+              {viewMode === 'current'
+                ? t('diffView.emptyCurrentFile')
+                : t('diffView.emptyOriginalFile')}
+            </span>
+          </div>
+        </>
+      );
+    }
+
+    const fileContents: FileContents = {
+      name: viewMode === 'original' ? file.oldPath || file.path : file.path,
+      contents: text,
+      cacheKey: `${file.id}:${viewMode}:${file.fingerprint}`,
+    };
+
+    return (
+      <>
+        {fileThreadsBlock}
+        <div
+          ref={hostWrapRef}
+          className="pierre-diff-host"
+          data-testid={`pierre-file-${viewMode}-${file.id}`}
+          onContextMenu={handleHostContextMenu}
+        >
+          <PierreFile<AnnotationPayload>
+            file={fileContents}
+            options={fileComponentOptions}
+            lineAnnotations={singleFileAnnotations}
+            selectedLines={selectedLinesProp}
+            renderAnnotation={(ann) => renderAnnotationSlot(ann.metadata)}
+          />
+        </div>
+        {contextMenuNode}
+      </>
+    );
+  }
+
+  if (!parsedFileDiff || parsedFileDiff.hunks.length === 0) {
+    return (
+      <>
+        {fileThreadsBlock}
+        <div className="diff-placeholder">
+          <span>{t('diffView.emptyDiff')}</span>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {fileThreadsBlock}
+      <div
+        ref={hostWrapRef}
+        className="pierre-diff-host"
+        data-testid={`pierre-diff-${file.id}`}
+        data-view-mode={diffOptions.diffStyle}
+        onPointerDownCapture={handleHostPointerDown}
+        onContextMenu={handleHostContextMenu}
+      >
+        <PierreFileDiff<AnnotationPayload>
+          fileDiff={parsedFileDiff}
+          options={diffComponentOptions}
+          lineAnnotations={diffAnnotations}
+          selectedLines={selectedLinesProp}
+          renderAnnotation={(ann) => renderAnnotationSlot(ann.metadata)}
+        />
+      </div>
+      {contextMenuNode}
+    </>
+  );
+};

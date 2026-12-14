@@ -1,9 +1,6 @@
 export type CommentIntentTag = '' | 'must' | 'sug' | 'ask';
 
-export type CommentTagLabelKey =
-  | 'comments.tags.must'
-  | 'comments.tags.sug'
-  | 'comments.tags.ask';
+export type CommentTagLabelKey = 'comments.tags.must' | 'comments.tags.sug' | 'comments.tags.ask';
 
 export interface CommentTagMeta {
   key: Exclude<CommentIntentTag, ''>;
@@ -83,8 +80,5 @@ export function getCommentTagMeta(tag: CommentIntentTag): CommentTagMeta | null 
  * rendering clean chapter titles in sidebar and headers.
  */
 export function cleanChapterTitle(title: string): string {
-  return (
-    title.replace(/^\s*(?:\d{1,2}\s*[.\-、:：·]\s*|\d{2}\s+)/, '').trim() ||
-    title.trim()
-  );
+  return title.replace(/^\s*(?:\d{1,2}\s*[.\-、:：·]\s*|\d{2}\s+)/, '').trim() || title.trim();
 }

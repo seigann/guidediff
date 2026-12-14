@@ -4,10 +4,7 @@ import type { DiffBgIntensity, ThemeMode } from '../shared/types.js';
  * Create a bundled Web Worker running @pierre/diffs Shiki highlighting off the main thread.
  */
 export function createDiffWorker(): Worker {
-  return new Worker(
-    new URL('@pierre/diffs/worker/worker.js', import.meta.url),
-    { type: 'module' },
-  );
+  return new Worker(new URL('@pierre/diffs/worker/worker.js', import.meta.url), { type: 'module' });
 }
 
 /**
