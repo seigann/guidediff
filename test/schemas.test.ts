@@ -142,4 +142,46 @@ describe('server Zod request schemas', () => {
     expect(parseScope('anything-else')).toBe('branch');
     expect(parseScope(null)).toBe('branch');
   });
+
+  it('preserves valid whitespace-only Git filenames while still rejecting empty filePath', () => {
+    const viewed = parseRequestBody(viewedSchema, {
+      ws: '/workspace/demo',
+      repoId: 'demo',
+      filePath: '   ',
+      fingerprint: 'fp-space',
+      viewed: true,
+    });
+    expect(viewed.filePath).toBe('   ');
+
+    const comment = parseRequestBody(createCommentSchema, {
+      ws: '/workspace/demo',
+      repoId: 'demo',
+      filePath: '   ',
+      side: 'new',
+      startLine: 1,
+      endLine: 1,
+      body: 'Valid comment on space-named file',
+    });
+    expect(comment.filePath).toBe('   ');
+
+    expect(() =>
+      parseRequestBody(viewedSchema, {
+        ws: '/workspace/demo',
+        repoId: 'demo',
+        filePath: '',
+        fingerprint: 'fp-empty',
+      }),
+    ).toThrow(HttpError);
+
+    expect(() =>
+      parseRequestBody(createCommentSchema, {
+        ws: '/workspace/demo',
+        repoId: 'demo',
+        filePath: '',
+        startLine: 1,
+        endLine: 1,
+        body: 'Should reject empty filePath',
+      }),
+    ).toThrow(HttpError);
+  });
 });

@@ -163,74 +163,85 @@ export async function handleOrcaRoutes(
     const botChatMode = body.target.type === 'bot' ? body.target.chatMode : undefined;
 
     const topology = await detectWorkspaceTopology(body.ws);
-    const wsState = await ctx.stateStore.getWorkspaceState(topology.rootPath);
-    const requestedIds = new Set(body.commentIds ?? []);
-    const candidates =
-      requestedIds.size > 0
-        ? wsState.comments.filter((c) => requestedIds.has(c.id))
-        : getUnsentComments(wsState.comments);
-
-    if (candidates.length === 0) {
-      sendError(res, 400, 'No unsent comments selected for delivery');
+    const lockKey = topology.rootPath;
+    if (ctx.inFlightDeliveries.has(lockKey)) {
+      sendError(res, 409, 'A comment delivery is already in progress for this workspace');
       return true;
     }
 
-    const candidateScopes = new Set(candidates.map((c) => c.scope));
-    const resolvedScope: DiffScope =
-      body.scope ?? (candidateScopes.size === 1 ? candidates[0].scope : 'branch');
+    ctx.inFlightDeliveries.add(lockKey);
+    try {
+      const wsState = await ctx.stateStore.getWorkspaceState(topology.rootPath);
+      const requestedIds = new Set(body.commentIds ?? []);
+      const candidates =
+        requestedIds.size > 0
+          ? wsState.comments.filter((c) => requestedIds.has(c.id))
+          : getUnsentComments(wsState.comments);
 
-    const [targets, existingGuide] = await Promise.all([
-      ctx.getTargets(topology.rootPath, topology),
-      ctx.stateStore.getGuide(topology.rootPath, resolvedScope),
-    ]);
+      if (candidates.length === 0) {
+        sendError(res, 400, 'No unsent comments selected for delivery');
+        return true;
+      }
 
-    const resolvedTarget = resolveAuthoritativeTarget({
-      targets,
-      targetType,
-      targetId,
-      chatMode: botChatMode,
-    });
+      const candidateScopes = new Set(candidates.map((c) => c.scope));
+      const resolvedScope: DiffScope =
+        body.scope ?? (candidateScopes.size === 1 ? candidates[0].scope : 'branch');
 
-    const formattedMessage = formatReviewNotes(candidates, {
-      isMultiRepo: topology.mode === 'multi-repo',
-      workspaceName: topology.displayName,
-      headerNote: body.headerNote,
-      footerNote: existingGuide
-        ? buildGuideSyncFooter(topology.rootPath, resolvedScope, ctx.getCliBin())
-        : undefined,
-    });
+      const [targets, existingGuide] = await Promise.all([
+        ctx.getTargets(topology.rootPath, topology),
+        ctx.stateStore.getGuide(topology.rootPath, resolvedScope),
+      ]);
 
-    const subject =
-      body.subject?.trim() ||
-      `Code Review Notes (${topology.displayName}, ${candidates.length} notes)`;
+      const resolvedTarget = resolveAuthoritativeTarget({
+        targets,
+        targetType,
+        targetId,
+        chatMode: botChatMode,
+      });
 
-    const delivery = await ctx.deliver({
-      target: resolvedTarget,
-      message: formattedMessage,
-      subject,
-    });
+      const formattedMessage = formatReviewNotes(candidates, {
+        isMultiRepo: topology.mode === 'multi-repo',
+        workspaceName: topology.displayName,
+        headerNote: body.headerNote,
+        footerNote: existingGuide
+          ? buildGuideSyncFooter(topology.rootPath, resolvedScope, ctx.getCliBin())
+          : undefined,
+      });
 
-    if (!delivery.ok) {
-      sendError(res, 502, delivery.error || 'Failed to deliver notes to Orca target');
+      const subject =
+        body.subject?.trim() ||
+        `Code Review Notes (${topology.displayName}, ${candidates.length} notes)`;
+
+      const delivery = await ctx.deliver({
+        target: resolvedTarget,
+        message: formattedMessage,
+        subject,
+      });
+
+      if (!delivery.ok) {
+        sendError(res, 502, delivery.error || 'Failed to deliver notes to Orca target');
+        return true;
+      }
+
+      const updatedComments = await ctx.stateStore.markCommentsSent({
+        workspacePath: topology.rootPath,
+        commentIds: candidates.map((c) => c.id),
+        sentTo: resolvedTarget.label,
+      });
+
+      const response: DeliverResponse = {
+        ok: true,
+        deliveredCount: candidates.length,
+        targetLabel: resolvedTarget.label,
+        formattedMessage,
+        comments: updatedComments,
+        receipt: delivery.receipt,
+      };
+      sendJson(res, 200, response);
       return true;
+    } finally {
+      ctx.inFlightDeliveries.delete(lockKey);
     }
-
-    const updatedComments = await ctx.stateStore.markCommentsSent({
-      workspacePath: topology.rootPath,
-      commentIds: candidates.map((c) => c.id),
-      sentTo: resolvedTarget.label,
-    });
-
-    const response: DeliverResponse = {
-      ok: true,
-      deliveredCount: candidates.length,
-      targetLabel: resolvedTarget.label,
-      formattedMessage,
-      comments: updatedComments,
-      receipt: delivery.receipt,
-    };
-    sendJson(res, 200, response);
-    return true;
   }
 
   return false;

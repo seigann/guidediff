@@ -20,4 +20,5 @@ export interface ReviewRouteContext {
   }) => Promise<{ ok: boolean; receipt?: unknown; error?: string }>;
   getCliBin: () => string;
   getActualPort: () => number | undefined;
+  inFlightDeliveries: Set<string>;
 }

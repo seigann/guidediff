@@ -30,7 +30,7 @@ GuideDiff pairs a fast split/unified diff viewer (`@pierre/diffs` + Shiki) with 
 
 ## Quick Start
 
-Requires **Node.js >= 22**.
+Requires **Node.js >= 22** and **pnpm 9** (run `corepack enable` if `pnpm` is not already installed).
 
 ```bash
 git clone https://github.com/seigann/guidediff.git
@@ -38,9 +38,11 @@ cd guidediff
 pnpm install
 pnpm build
 
-# Optional: expose `guidediff` on your PATH
+# Optional: expose `guidediff` on your PATH (requires pnpm's global bin dir on PATH)
 pnpm link --global
 ```
+
+> If you skip `pnpm link --global` (or don't have pnpm's global bin directory on `PATH`), run `./bin/guidediff.mjs` directly from the repository root.
 
 Open any Git repository or multi-repo directory:
 

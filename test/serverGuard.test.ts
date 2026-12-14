@@ -838,4 +838,148 @@ describe('Loopback & Host/Origin CSRF guard', () => {
       else process.env.GUIDEDIFF_DISABLE_ORCA = prevDisable;
     }
   });
+
+  it('rejects concurrent POST /api/deliver requests for the same workspace with HTTP 409 and releases lock after completion', async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ord-srv-deliver-lock-'));
+    tempDirs.push(stateDir);
+    const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ord-ws-deliver-lock-'));
+    tempDirs.push(wsDir);
+    await fs.writeFile(path.join(wsDir, '.git'), 'gitdir: /tmp/fake\n', 'utf8');
+
+    const mockTargets: OrcaTargetsResponse = {
+      orcaAvailable: true,
+      sessions: [
+        {
+          orcaSessionId: 'orca_session_id:sess-lock-1',
+          kind: 'chat',
+          agent: 'codex',
+          state: 'idle',
+          title: 'Lock Test Session',
+          matchesWorkspace: true,
+        },
+      ],
+      bots: [],
+    };
+
+    let releaseFirstDelivery!: () => void;
+    let firstDeliveryStarted!: () => void;
+    const firstStartedPromise = new Promise<void>((resolve) => {
+      firstDeliveryStarted = resolve;
+    });
+    let deliverCalls = 0;
+
+    running = await startReviewServer({
+      port: 0,
+      stateDir,
+      listOrcaTargetsFn: async () => mockTargets,
+      deliverToOrcaTargetFn: async () => {
+        deliverCalls += 1;
+        if (deliverCalls === 1) {
+          firstDeliveryStarted();
+          await new Promise<void>((resolve) => {
+            releaseFirstDelivery = resolve;
+          });
+        }
+        return { ok: true, receipt: { id: `rcpt_${deliverCalls}` } };
+      },
+    });
+
+    const hostHeader = `127.0.0.1:${running.port}`;
+    const originHeader = `http://${hostHeader}`;
+    const postHeaders = {
+      Host: hostHeader,
+      Origin: originHeader,
+      'Content-Type': 'application/json',
+    };
+
+    // Create two unsent comments
+    const c1 = await rawHttpRequest({
+      port: running.port,
+      method: 'POST',
+      path: '/api/comments',
+      headers: postHeaders,
+      body: JSON.stringify({
+        ws: wsDir,
+        scope: 'branch',
+        repoId: 'demo',
+        filePath: 'src/app.ts',
+        side: 'new',
+        startLine: 1,
+        endLine: 1,
+        body: 'First comment',
+      }),
+    });
+    expect(c1.status).toBe(201);
+    const c1Id = JSON.parse(c1.body).comment.id as string;
+
+    const deliverPayload = JSON.stringify({
+      ws: wsDir,
+      scope: 'branch',
+      target: { type: 'session', orcaSessionId: 'orca_session_id:sess-lock-1' },
+      commentIds: [c1Id],
+    });
+
+    // Start first delivery (blocks on deferred promise)
+    const firstReq = rawHttpRequest({
+      port: running.port,
+      method: 'POST',
+      path: '/api/deliver',
+      headers: postHeaders,
+      body: deliverPayload,
+    });
+
+    await firstStartedPromise;
+
+    // Concurrent second delivery for the same workspace must be rejected with 409 Conflict
+    const secondRes = await rawHttpRequest({
+      port: running.port,
+      method: 'POST',
+      path: '/api/deliver',
+      headers: postHeaders,
+      body: deliverPayload,
+    });
+    expect(secondRes.status).toBe(409);
+    expect(deliverCalls).toBe(1);
+
+    // Finish first delivery
+    releaseFirstDelivery();
+    const firstRes = await firstReq;
+    expect(firstRes.status).toBe(200);
+    expect(deliverCalls).toBe(1);
+
+    // Lock must be released: a new comment can now be delivered
+    const c2 = await rawHttpRequest({
+      port: running.port,
+      method: 'POST',
+      path: '/api/comments',
+      headers: postHeaders,
+      body: JSON.stringify({
+        ws: wsDir,
+        scope: 'branch',
+        repoId: 'demo',
+        filePath: 'src/app.ts',
+        side: 'new',
+        startLine: 2,
+        endLine: 2,
+        body: 'Second comment',
+      }),
+    });
+    expect(c2.status).toBe(201);
+    const c2Id = JSON.parse(c2.body).comment.id as string;
+
+    const thirdRes = await rawHttpRequest({
+      port: running.port,
+      method: 'POST',
+      path: '/api/deliver',
+      headers: postHeaders,
+      body: JSON.stringify({
+        ws: wsDir,
+        scope: 'branch',
+        target: { type: 'session', orcaSessionId: 'orca_session_id:sess-lock-1' },
+        commentIds: [c2Id],
+      }),
+    });
+    expect(thirdRes.status).toBe(200);
+    expect(deliverCalls).toBe(2);
+  });
 });

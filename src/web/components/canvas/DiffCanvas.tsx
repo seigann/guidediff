@@ -50,6 +50,7 @@ interface DiffCanvasProps {
   focusedViewModes: Record<string, FocusedFileViewMode>;
   fileCommentNonces: Record<string, number>;
   fileContentCache: Record<string, FileContentPair>;
+  diffErrors: Record<string, string>;
   jumpNonce: number;
   jumpTarget: { kind: 'file' | 'chapter'; id: string } | null;
   flashLineTarget: FlashLineTarget | null;
@@ -109,6 +110,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   focusedViewModes,
   fileCommentNonces,
   fileContentCache,
+  diffErrors,
   jumpNonce,
   jumpTarget,
   flashLineTarget,
@@ -334,7 +336,12 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   useEffect(() => {
     if (!focusedFile) return;
     if (focusedMode === 'diff') {
-      if (!focusedFile.patchLoaded && !focusedFile.isBinary && loadingDiffId !== focusedFile.id) {
+      if (
+        !focusedFile.patchLoaded &&
+        !focusedFile.isBinary &&
+        loadingDiffId !== focusedFile.id &&
+        !diffErrors[focusedFile.id]
+      ) {
         setLoadingDiffId(focusedFile.id);
         onLoadLazyDiff(focusedFile).finally(() => setLoadingDiffId(null));
       }
@@ -355,6 +362,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     focusedFile,
     focusedMode,
     fileContentCache,
+    diffErrors,
     loadingDiffId,
     onLoadLazyDiff,
     onLoadFileContentSide,
@@ -470,6 +478,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
         fileCommentNonce={fileCommentNonces[file.id] ?? 0}
         flashLineTarget={flashLineTarget}
         cachedContent={fileContentCache[file.id]}
+        diffError={diffErrors[file.id]}
         loadingDiffId={loadingDiffId}
         loadingSideKey={loadingSideKey}
         registerRef={handleRegisterRef}
@@ -529,6 +538,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
               fileCommentNonce={fileCommentNonces[focusedFile.id] ?? 0}
               flashLineTarget={flashLineTarget}
               cachedContent={fileContentCache[focusedFile.id]}
+              diffError={diffErrors[focusedFile.id]}
               loadingDiffId={loadingDiffId}
               loadingSideKey={loadingSideKey}
               onStartLoadLazyDiff={handleStartLoadLazyDiff}

@@ -30,7 +30,7 @@ GuideDiff 将基于 `@pierre/diffs` 与 Shiki 的本地双栏/单栏 Diff 视图
 
 ## 快速开始
 
-需要 **Node.js >= 22**。
+需要 **Node.js >= 22** 与 **pnpm 9**（如未安装 `pnpm`，可先执行 `corepack enable`）。
 
 ```bash
 git clone https://github.com/seigann/guidediff.git
@@ -38,9 +38,11 @@ cd guidediff
 pnpm install
 pnpm build
 
-# 可选：将 `guidediff` 链接到全局 PATH
+# 可选：将 `guidediff` 链接到全局（需确保 pnpm 全局 bin 目录已在 PATH 中）
 pnpm link --global
 ```
+
+> 若未执行 `pnpm link --global`（或未将 pnpm 全局 bin 目录加入 `PATH`），可直接在仓库根目录运行 `./bin/guidediff.mjs`。
 
 打开任意 Git 仓库或多仓工作区：
 

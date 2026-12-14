@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   type CommentSide,
+  type DeliveryTargetRequest,
   type DiffFileSummary,
   type DiffScope,
   type FocusedFileViewMode,
@@ -14,6 +15,7 @@ import {
 import {
   createComment,
   deleteComment,
+  deliverNotes,
   fetchFileContent,
   fetchFileDiff,
   fetchWorkspaceReview,
@@ -40,6 +42,25 @@ export interface ToastMessage {
 export interface FileContentPair {
   newText?: string | null;
   oldText?: string | null;
+}
+
+export interface DeliverPendingCommentsParams {
+  ws: string;
+  scope: DiffScope;
+  target: DeliveryTargetRequest;
+  commentIds: string[];
+  headerNote?: string;
+}
+
+export interface DeliverPendingCommentsResult {
+  ok: boolean;
+  skipped?: boolean;
+  stale?: boolean;
+  error?: string;
+}
+
+export function makeDeliveryKey(wsPath: string, scope: DiffScope): string {
+  return `${wsPath}::${scope}`;
 }
 
 interface ReviewStoreInternal {
@@ -79,6 +100,8 @@ export interface ReviewStoreState {
   focusedViewModes: Record<string, FocusedFileViewMode>;
   fileCommentNonces: Record<string, number>;
   fileContentCache: Record<string, FileContentPair>;
+  diffErrors: Record<string, string>;
+  deliveringKeys: Record<string, boolean>;
 
   jumpState: JumpState;
   flashLineTarget: FlashLineTarget | null;
@@ -145,7 +168,9 @@ export interface ReviewStoreState {
   createGlobalComment: (body: string) => Promise<void>;
   editComment: (commentId: string, body: string) => Promise<void>;
   deleteComment: (commentId: string) => Promise<void>;
-  applyDeliveredComments: (updatedComments: ReviewComment[], message: string) => void;
+  deliverPendingComments: (
+    params: DeliverPendingCommentsParams,
+  ) => Promise<DeliverPendingCommentsResult>;
   jumpToComment: (comment: ReviewComment) => void;
 
   resetStore: (initialUrl?: {
@@ -195,6 +220,8 @@ function createInitialData(overrides?: {
     focusedViewModes: {} as Record<string, FocusedFileViewMode>,
     fileCommentNonces: {} as Record<string, number>,
     fileContentCache: {} as Record<string, FileContentPair>,
+    diffErrors: {} as Record<string, string>,
+    deliveringKeys: {} as Record<string, boolean>,
 
     jumpState: { nonce: 0, target: null } as JumpState,
     flashLineTarget: null as FlashLineTarget | null,
@@ -414,6 +441,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
         wsPath: nextWs,
         openFileTabs: [],
         focusedFileId: null,
+        diffErrors: {},
       });
       syncReviewUrl(nextWs, scope);
     },
@@ -421,7 +449,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
     changeScope: (nextScope) => {
       const state = get();
       const effectiveWs = selectEffectiveWs(state);
-      set({ scope: nextScope });
+      set({ scope: nextScope, diffErrors: {} });
       syncReviewUrl(effectiveWs, nextScope, state.streamMode);
     },
 
@@ -491,6 +519,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
         set((prev) => ({
           review: data,
           fileContentCache: {},
+          diffErrors: {},
           collapsedCards: {},
           collapseUndoStack: [],
           wsPath: canonicalWs && canonicalWs !== targetWs ? canonicalWs : prev.wsPath,
@@ -767,6 +796,13 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       const effectiveWs = selectEffectiveWs(state);
       if (!effectiveWs || !state.review) return;
       const reqSeq = state._internal.loadSeq;
+
+      set((s) => {
+        if (!(file.id in s.diffErrors)) return s;
+        const { [file.id]: _removed, ...rest } = s.diffErrors;
+        return { diffErrors: rest };
+      });
+
       try {
         const res = await fetchFileDiff(
           effectiveWs,
@@ -783,7 +819,9 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
 
         set((s) => {
           if (!s.review) return s;
+          const { [file.id]: _cleared, ...restErrors } = s.diffErrors;
           return {
+            diffErrors: restErrors,
             review: {
               ...s.review,
               repos: s.review.repos.map((r) =>
@@ -808,7 +846,12 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
           };
         });
       } catch (err) {
-        get().showToast(err instanceof Error ? err.message : i18n.t('app.loadDiffError'), true);
+        if (reqSeq !== get()._internal.loadSeq) return;
+        const message = err instanceof Error ? err.message : i18n.t('app.loadDiffError');
+        set((s) => ({
+          diffErrors: { ...s.diffErrors, [file.id]: message },
+        }));
+        get().showToast(message, true);
       }
     },
 
@@ -961,11 +1004,54 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       get().showToast(i18n.t('app.commentDeleted'));
     },
 
-    applyDeliveredComments: (updatedComments, message) => {
+    deliverPendingComments: async (params) => {
+      const key = makeDeliveryKey(params.ws, params.scope);
+      if (get().deliveringKeys[key]) {
+        return { ok: false, skipped: true };
+      }
+
       set((s) => ({
-        review: s.review ? { ...s.review, comments: updatedComments } : s.review,
+        deliveringKeys: { ...s.deliveringKeys, [key]: true },
       }));
-      get().showToast(message);
+
+      try {
+        const res = await deliverNotes({
+          ws: params.ws,
+          scope: params.scope,
+          target: params.target,
+          commentIds: params.commentIds,
+          headerNote: params.headerNote,
+        });
+
+        const current = get();
+        const isStillOrigin =
+          selectEffectiveWs(current) === params.ws && current.scope === params.scope;
+
+        if (isStillOrigin) {
+          set((s) => ({
+            review: s.review ? { ...s.review, comments: res.comments } : s.review,
+          }));
+          get().showToast(
+            i18n.t('drawer.deliveredToast', {
+              count: res.deliveredCount,
+              target: res.targetLabel,
+            }),
+          );
+        }
+
+        return { ok: true, stale: !isStillOrigin };
+      } catch (err) {
+        const current = get();
+        const isStillOrigin =
+          selectEffectiveWs(current) === params.ws && current.scope === params.scope;
+        const message = err instanceof Error ? err.message : i18n.t('drawer.sendFailed');
+        return { ok: false, stale: !isStillOrigin, error: message };
+      } finally {
+        set((s) => {
+          const { [key]: _done, ...rest } = s.deliveringKeys;
+          return { deliveringKeys: rest };
+        });
+      }
     },
 
     jumpToComment: (comment) => {

@@ -30,6 +30,7 @@ export interface FileDiffBodyProps {
   fileCommentNonce: number;
   flashLineTarget: FlashLineTarget | null;
   cachedContent?: FileContentPair;
+  diffError?: string;
   loadingDiffId: string | null;
   loadingSideKey: string | null;
   onStartLoadLazyDiff: (file: DiffFileSummary) => Promise<void>;
@@ -60,6 +61,7 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
   fileCommentNonce,
   flashLineTarget,
   cachedContent,
+  diffError,
   loadingDiffId,
   loadingSideKey,
   onStartLoadLazyDiff,
@@ -79,8 +81,11 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
         ? LAZY_REASON_KEY[file.lazyReason as keyof typeof LAZY_REASON_KEY]
         : 'diffCanvas.lazyDefault';
     return (
-      <div className="diff-placeholder">
-        <span>{t(lazyKey)}</span>
+      <div
+        className="diff-placeholder"
+        data-testid={diffError ? `diff-error-${file.id}` : undefined}
+      >
+        <span className={diffError ? 'mono-error' : undefined}>{diffError ?? t(lazyKey)}</span>
         {!file.isBinary && (
           <button
             type="button"
@@ -89,7 +94,11 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
             onClick={() => void onStartLoadLazyDiff(file)}
             data-testid={`load-lazy-${file.id}`}
           >
-            {loadingDiffId === file.id ? t('diffCanvas.loading') : t('diffCanvas.loadDiff')}
+            {loadingDiffId === file.id
+              ? t('diffCanvas.loading')
+              : diffError
+                ? t('app.retry')
+                : t('diffCanvas.loadDiff')}
           </button>
         )}
       </div>

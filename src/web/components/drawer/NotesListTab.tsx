@@ -21,6 +21,18 @@ interface NotesListTabProps {
   sortedComments: ReviewComment[];
   unsentCount: number;
   formattedCopyText: string;
+  globalComposerOpen: boolean;
+  globalTag: CommentIntentTag;
+  globalBody: string;
+  editingId: string | null;
+  editTag: CommentIntentTag;
+  editBody: string;
+  onSetGlobalComposerOpen: (open: boolean) => void;
+  onSetGlobalTag: React.Dispatch<React.SetStateAction<CommentIntentTag>>;
+  onSetGlobalBody: (value: string) => void;
+  onSetEditingId: (id: string | null) => void;
+  onSetEditTag: React.Dispatch<React.SetStateAction<CommentIntentTag>>;
+  onSetEditBody: (value: string) => void;
   onJumpToComment: (comment: ReviewComment) => void;
   onCreateGlobalComment: (body: string) => Promise<void>;
   onEditComment: (commentId: string, body: string) => Promise<void>;
@@ -33,6 +45,18 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
   sortedComments,
   unsentCount,
   formattedCopyText,
+  globalComposerOpen,
+  globalTag,
+  globalBody,
+  editingId,
+  editTag,
+  editBody,
+  onSetGlobalComposerOpen,
+  onSetGlobalTag,
+  onSetGlobalBody,
+  onSetEditingId,
+  onSetEditTag,
+  onSetEditBody,
   onJumpToComment,
   onCreateGlobalComment,
   onEditComment,
@@ -41,14 +65,7 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
   onGoToDeliver,
 }) => {
   const { t } = useTranslation();
-  const [globalComposerOpen, setGlobalComposerOpen] = useState(false);
-  const [globalTag, setGlobalTag] = useState<CommentIntentTag>('');
-  const [globalBody, setGlobalBody] = useState('');
   const [savingGlobal, setSavingGlobal] = useState(false);
-
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTag, setEditTag] = useState<CommentIntentTag>('');
-  const [editBody, setEditBody] = useState('');
 
   const handleSaveGlobal = async () => {
     const encoded = encodeCommentTag(globalTag, globalBody);
@@ -56,9 +73,9 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
     setSavingGlobal(true);
     try {
       await onCreateGlobalComment(encoded);
-      setGlobalBody('');
-      setGlobalTag('');
-      setGlobalComposerOpen(false);
+      onSetGlobalBody('');
+      onSetGlobalTag('');
+      onSetGlobalComposerOpen(false);
     } finally {
       setSavingGlobal(false);
     }
@@ -95,7 +112,7 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
                   key={tagOpt.key}
                   type="button"
                   className={`vs-tag-chip ${editTag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
-                  onClick={() => setEditTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))}
+                  onClick={() => onSetEditTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))}
                 >
                   {t(tagOpt.labelKey)}
                 </button>
@@ -104,16 +121,16 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
           </div>
           <textarea
             value={editBody}
-            onChange={(e) => setEditBody(e.target.value)}
+            onChange={(e) => onSetEditBody(e.target.value)}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
                 const encoded = encodeCommentTag(editTag, editBody);
                 if (encoded) {
-                  void onEditComment(c.id, encoded).then(() => setEditingId(null));
+                  void onEditComment(c.id, encoded).then(() => onSetEditingId(null));
                 }
               } else if (e.key === 'Escape') {
-                setEditingId(null);
+                onSetEditingId(null);
               }
             }}
             autoFocus
@@ -121,7 +138,7 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
           <div className="vs-composer-foot">
             <span />
             <div className="vs-composer-btns">
-              <button type="button" className="vs-btn-ghost" onClick={() => setEditingId(null)}>
+              <button type="button" className="vs-btn-ghost" onClick={() => onSetEditingId(null)}>
                 {t('comments.cancel')}
               </button>
               <button
@@ -132,7 +149,7 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
                   const encoded = encodeCommentTag(editTag, editBody);
                   if (!encoded) return;
                   await onEditComment(c.id, encoded);
-                  setEditingId(null);
+                  onSetEditingId(null);
                 }}
               >
                 {t('comments.save')}
@@ -174,9 +191,9 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
             type="button"
             className="vs-cmt-op-btn"
             onClick={() => {
-              setEditingId(c.id);
-              setEditTag(parsed.tag);
-              setEditBody(parsed.text);
+              onSetEditingId(c.id);
+              onSetEditTag(parsed.tag);
+              onSetEditBody(parsed.text);
             }}
           >
             {t('comments.edit')}
@@ -209,7 +226,9 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
                     key={tagOpt.key}
                     type="button"
                     className={`vs-tag-chip ${globalTag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
-                    onClick={() => setGlobalTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))}
+                    onClick={() =>
+                      onSetGlobalTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))
+                    }
                   >
                     {t(tagOpt.labelKey)}
                   </button>
@@ -219,13 +238,13 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
             <textarea
               placeholder={t('comments.globalPlaceholder')}
               value={globalBody}
-              onChange={(e) => setGlobalBody(e.target.value)}
+              onChange={(e) => onSetGlobalBody(e.target.value)}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                   e.preventDefault();
                   void handleSaveGlobal();
                 } else if (e.key === 'Escape') {
-                  setGlobalComposerOpen(false);
+                  onSetGlobalComposerOpen(false);
                 }
               }}
               autoFocus
@@ -237,7 +256,7 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
                 <button
                   type="button"
                   className="vs-btn-ghost"
-                  onClick={() => setGlobalComposerOpen(false)}
+                  onClick={() => onSetGlobalComposerOpen(false)}
                 >
                   {t('comments.cancel')}
                 </button>
@@ -257,7 +276,7 @@ export const NotesListTab: React.FC<NotesListTabProps> = ({
           <button
             type="button"
             className="vs-btn-ghost vs-add-global-btn"
-            onClick={() => setGlobalComposerOpen(true)}
+            onClick={() => onSetGlobalComposerOpen(true)}
             data-testid="add-global-comment-btn"
           >
             {t('drawer.addGlobalButton')}

@@ -89,6 +89,7 @@ export function createReviewHttpServer(options: ReviewServerOptions = {}): http.
       const addr = server.address();
       return typeof addr === 'object' && addr ? addr.port : undefined;
     },
+    inFlightDeliveries: new Set<string>(),
   };
 
   const server = http.createServer(async (req, res) => {

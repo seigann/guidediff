@@ -298,4 +298,66 @@ describe('gitDiff engine', () => {
     expect(summary.committedCount).toBe(2);
     expect(summary.files.map((f) => f.path).sort()).toEqual(['f1.txt', 'f2.txt']);
   });
+
+  it('never follows untracked symlinks or symlinked directories to read external files outside the repo', async () => {
+    const repo = await createSampleRepo();
+    const externalDir = await makeTempDir('ord-external-secret-');
+    const secretText = 'EXTERNAL_SECRET_PAYLOAD_DO_NOT_LEAK_987654';
+    const externalFile = path.join(externalDir, 'secret.txt');
+    await fs.writeFile(externalFile, `${secretText}\n`, 'utf8');
+
+    // Create an untracked symlink pointing to a file outside the repo
+    await fs.symlink(externalFile, path.join(repo, 'leak-link.txt'));
+    // Create an untracked symlinked directory pointing outside the repo
+    await fs.symlink(externalDir, path.join(repo, 'outside-dir'));
+
+    const member = {
+      id: 'sample',
+      displayName: 'sample',
+      checkoutPath: repo,
+      relativePath: 'sample',
+    };
+
+    const summary = await getRepoDiffSummary({
+      member,
+      isMultiRepo: false,
+      scope: 'branch',
+      viewedMap: {},
+    });
+
+    const serializedSummary = JSON.stringify(summary);
+    expect(serializedSummary).not.toContain(secretText);
+
+    const singleDiff = await getSingleFileDiff({
+      member,
+      scope: 'branch',
+      filePath: 'leak-link.txt',
+    });
+    expect(JSON.stringify(singleDiff)).not.toContain(secretText);
+
+    const content = await getFileContent({
+      member,
+      scope: 'branch',
+      filePath: 'leak-link.txt',
+      side: 'new',
+    });
+    expect(content.lines.join('\n')).not.toContain(secretText);
+
+    await expect(
+      getSingleFileDiff({
+        member,
+        scope: 'branch',
+        filePath: 'outside-dir/secret.txt',
+      }),
+    ).rejects.toThrow(/Invalid path outside repository/);
+
+    await expect(
+      getFileContent({
+        member,
+        scope: 'branch',
+        filePath: 'outside-dir/secret.txt',
+        side: 'new',
+      }),
+    ).rejects.toThrow(/Invalid path outside repository/);
+  });
 });

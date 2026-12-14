@@ -10,7 +10,12 @@ import type {
   ReconciledReviewGuide,
   ReviewComment,
 } from '../../../shared/types.js';
-import { deliverNotes } from '../../api.js';
+import {
+  type DeliverPendingCommentsParams,
+  type DeliverPendingCommentsResult,
+  makeDeliveryKey,
+  useReviewStore,
+} from '../../store/reviewStore.js';
 
 interface DeliverTabProps {
   wsPath: string;
@@ -36,7 +41,7 @@ interface DeliverTabProps {
   onChangeBotChatMode: (botName: string, mode: 'home' | 'new') => void;
   onRefreshTargets: () => void;
   onCopyFormatted: (text: string) => void;
-  onDelivered: (updatedComments: ReviewComment[], message: string) => void;
+  onDeliver: (params: DeliverPendingCommentsParams) => Promise<DeliverPendingCommentsResult>;
   onDoneDeliver: () => void;
 }
 
@@ -64,12 +69,13 @@ export const DeliverTab: React.FC<DeliverTabProps> = ({
   onChangeBotChatMode,
   onRefreshTargets,
   onCopyFormatted,
-  onDelivered,
+  onDeliver,
   onDoneDeliver,
 }) => {
   const { t } = useTranslation();
   const [previewOpen, setPreviewOpen] = useState(true);
-  const [sending, setSending] = useState(false);
+  const deliveryKey = makeDeliveryKey(wsPath, scope);
+  const sending = useReviewStore((s) => Boolean(s.deliveringKeys[deliveryKey]));
 
   if (!effectiveOrcaAvailable) {
     return (
@@ -167,28 +173,23 @@ export const DeliverTab: React.FC<DeliverTabProps> = ({
 
   const handleDeliver = async () => {
     if (!selectedTarget || unsent.length === 0 || sending) return;
-    setSending(true);
     onError(null);
-    try {
-      const res = await deliverNotes({
-        ws: wsPath,
-        scope,
-        target: selectedTarget,
-        commentIds: unsent.map((c) => c.id),
-        headerNote: headerNote.trim() || undefined,
-      });
-      onDelivered(
-        res.comments,
-        t('drawer.deliveredToast', {
-          count: res.deliveredCount,
-          target: res.targetLabel,
-        }),
-      );
-      onDoneDeliver();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : t('drawer.sendFailed'));
-    } finally {
-      setSending(false);
+    const result = await onDeliver({
+      ws: wsPath,
+      scope,
+      target: selectedTarget,
+      commentIds: unsent.map((c) => c.id),
+      headerNote: headerNote.trim() || undefined,
+    });
+    if (result.skipped) return;
+    if (result.ok) {
+      if (!result.stale) {
+        onDoneDeliver();
+      }
+      return;
+    }
+    if (!result.stale) {
+      onError(result.error ?? t('drawer.sendFailed'));
     }
   };
 

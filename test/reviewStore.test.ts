@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DiffFileSummary,
   ReviewComment,
   WorkspaceReviewResponse,
 } from '../src/shared/types.js';
 import {
+  makeDeliveryKey,
   selectAllFiles,
   selectEffectiveWs,
   selectFileById,
@@ -121,6 +122,10 @@ describe('Zustand reviewStore state transitions & selectors', () => {
     });
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('manages focused file tabs, opening, selecting, and closing with fallback', () => {
     const store = useReviewStore.getState();
     store.openFocusedTab('demo:src/a.ts', false);
@@ -222,5 +227,206 @@ describe('Zustand reviewStore state transitions & selectors', () => {
     expect(useReviewStore.getState().wsPath).toBe('/workspace/other');
     expect(useReviewStore.getState().openFileTabs).toEqual([]);
     expect(useReviewStore.getState().focusedFileId).toBeNull();
+  });
+
+  it('tracks in-flight delivery lock per workspace+scope and skips duplicate concurrent sends', async () => {
+    const fileA = makeFile({ path: 'src/a.ts' });
+    const review = makeReview([fileA]);
+    useReviewStore.setState({ review, wsPath: '/workspace/demo', scope: 'branch' });
+
+    let resolveFetch!: (value: Response) => void;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    const deliverParams = {
+      ws: '/workspace/demo',
+      scope: 'branch' as const,
+      target: {
+        type: 'session' as const,
+        orcaSessionId: 'orca_session_id:s1',
+        label: 'codex · worker',
+      },
+      commentIds: ['c1'],
+    };
+
+    const p1 = useReviewStore.getState().deliverPendingComments(deliverParams);
+    const key = makeDeliveryKey('/workspace/demo', 'branch');
+    expect(useReviewStore.getState().deliveringKeys[key]).toBe(true);
+
+    // Second concurrent call for the same workspace+scope must be skipped immediately
+    const second = await useReviewStore.getState().deliverPendingComments(deliverParams);
+    expect(second).toEqual({ ok: false, skipped: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const deliveredComment: ReviewComment = {
+      id: 'c1',
+      repoId: 'demo',
+      repoName: 'demo',
+      filePath: 'src/a.ts',
+      prefixedPath: 'src/a.ts',
+      scope: 'branch',
+      side: 'new',
+      startLine: 1,
+      endLine: 1,
+      body: 'Delivered note',
+      createdAt: '2026-12-14T00:00:00.000Z',
+      updatedAt: '2026-12-14T00:00:00.000Z',
+      sentAt: '2026-12-14T00:01:00.000Z',
+      sentTo: 'codex · worker',
+    };
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          deliveredCount: 1,
+          targetLabel: 'codex · worker',
+          formattedMessage: 'formatted',
+          comments: [deliveredComment],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const first = await p1;
+    expect(first).toEqual({ ok: true, stale: false });
+    expect(useReviewStore.getState().deliveringKeys[key]).toBeUndefined();
+    expect(useReviewStore.getState().review?.comments).toEqual([deliveredComment]);
+  });
+
+  it('ignores late /api/deliver responses when the user has switched to another workspace', async () => {
+    const fileA = makeFile({ path: 'src/a.ts' });
+    const reviewA = makeReview([fileA]);
+    useReviewStore.setState({ review: reviewA, wsPath: '/workspace/demo', scope: 'branch' });
+
+    let resolveFetch!: (value: Response) => void;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    const deliverPromise = useReviewStore.getState().deliverPendingComments({
+      ws: '/workspace/demo',
+      scope: 'branch',
+      target: {
+        type: 'session',
+        orcaSessionId: 'orca_session_id:s1',
+        label: 'codex · worker',
+      },
+      commentIds: ['c-a'],
+    });
+
+    // Switch to Workspace B before Workspace A's delivery resolves
+    const wsBComment: ReviewComment = {
+      id: 'c-b',
+      repoId: 'other',
+      repoName: 'other',
+      filePath: 'src/b.ts',
+      prefixedPath: 'src/b.ts',
+      scope: 'branch',
+      side: 'new',
+      startLine: 5,
+      endLine: 5,
+      body: 'Workspace B comment',
+      createdAt: '2026-12-14T00:00:00.000Z',
+      updatedAt: '2026-12-14T00:00:00.000Z',
+    };
+    const reviewB: WorkspaceReviewResponse = {
+      ...makeReview([makeFile({ repoId: 'other', path: 'src/b.ts' })]),
+      workspaceRoot: '/workspace/other',
+      workspace: {
+        rootPath: '/workspace/other',
+        displayName: 'other',
+        mode: 'single-repo',
+        source: 'single-git',
+        members: [{ id: 'other', displayName: 'other', path: '/workspace/other' }],
+      },
+      comments: [wsBComment],
+    };
+    useReviewStore.setState({ review: reviewB, wsPath: '/workspace/other', scope: 'branch' });
+
+    // Resolve Workspace A's stale delivery response
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          deliveredCount: 1,
+          targetLabel: 'codex · worker',
+          formattedMessage: 'formatted',
+          comments: [
+            {
+              ...wsBComment,
+              id: 'c-a',
+              repoId: 'demo',
+              body: 'Stale Workspace A comment',
+              sentAt: '2026-12-14T00:01:00.000Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const result = await deliverPromise;
+    expect(result).toEqual({ ok: true, stale: true });
+    // Workspace B's comments must remain intact
+    expect(useReviewStore.getState().review?.comments).toEqual([wsBComment]);
+  });
+
+  it('records terminal diffErrors on lazy diff failure and clears them on retry or scope change', async () => {
+    const lazyFile = makeFile({
+      path: 'src/large.ts',
+      patchLoaded: false,
+      lazyReason: 'large',
+    });
+    const review = makeReview([lazyFile]);
+    useReviewStore.setState({ review, wsPath: '/workspace/demo', scope: 'branch' });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'Disk read failed' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            fileId: lazyFile.id,
+            repoId: lazyFile.repoId,
+            path: lazyFile.path,
+            fingerprint: lazyFile.fingerprint,
+            isBinary: false,
+            rawPatch: 'diff --git a/src/large.ts b/src/large.ts\n',
+            hunks: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    // 1. Failed load records terminal error in diffErrors (prevents infinite auto-retry)
+    await useReviewStore.getState().loadLazyDiff(lazyFile);
+    expect(useReviewStore.getState().diffErrors[lazyFile.id]).toBe('Disk read failed');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Explicit retry clears error and populates patchLoaded
+    await useReviewStore.getState().loadLazyDiff(lazyFile);
+    expect(useReviewStore.getState().diffErrors[lazyFile.id]).toBeUndefined();
+    const updated = selectAllFiles(useReviewStore.getState().review).find(
+      (f) => f.id === lazyFile.id,
+    );
+    expect(updated?.patchLoaded).toBe(true);
+
+    // 3. Scope change clears any remaining diffErrors
+    useReviewStore.setState({ diffErrors: { [lazyFile.id]: 'Transient error' } });
+    useReviewStore.getState().changeScope('uncommitted');
+    expect(useReviewStore.getState().diffErrors).toEqual({});
   });
 });

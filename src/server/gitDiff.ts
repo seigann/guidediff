@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { promises as fs, constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -338,6 +338,88 @@ function assertSafeRepoPath(repoPath: string, relPath: string): string {
   return resolvedTarget;
 }
 
+type SafeDiskEntry =
+  | { kind: 'missing' }
+  | { kind: 'skip' }
+  | { kind: 'symlink'; target: string; buf: Buffer; size: number }
+  | { kind: 'file'; buf: Buffer; size: number; truncated: boolean };
+
+function isWithinRealRoot(realRoot: string, candidate: string): boolean {
+  return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
+}
+
+/**
+ * Safely inspect and read a working-tree entry strictly inside `repoPath`.
+ * - Never follows symlinks to read target file contents (returns the link target string via
+ *   `fs.readlink`, matching Git's symlink blob model without opening external files).
+ * - Verifies `realpath` containment for both parent directory and regular files so symlinked
+ *   intermediate directories cannot escape the repository boundary.
+ */
+async function readSafeRepoDiskEntry(
+  repoPath: string,
+  relPath: string,
+  options?: { maxBytes?: number },
+): Promise<SafeDiskEntry> {
+  const fullPath = assertSafeRepoPath(repoPath, relPath);
+  const realRepo = await fs.realpath(repoPath);
+
+  let realParent: string;
+  try {
+    realParent = await fs.realpath(path.dirname(fullPath));
+  } catch {
+    return { kind: 'missing' };
+  }
+  if (!isWithinRealRoot(realRepo, realParent)) {
+    throw new Error(`Invalid path outside repository: ${relPath}`);
+  }
+
+  let lstat: Awaited<ReturnType<typeof fs.lstat>>;
+  try {
+    lstat = await fs.lstat(fullPath);
+  } catch {
+    return { kind: 'missing' };
+  }
+
+  if (lstat.isSymbolicLink()) {
+    const target = await fs.readlink(fullPath);
+    const buf = Buffer.from(target, 'utf8');
+    return { kind: 'symlink', target, buf, size: buf.length };
+  }
+
+  if (!lstat.isFile()) {
+    return { kind: 'skip' };
+  }
+
+  const realTarget = await fs.realpath(fullPath);
+  if (!isWithinRealRoot(realRepo, realTarget)) {
+    throw new Error(`Invalid path outside repository: ${relPath}`);
+  }
+
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  const fd = await fs.open(realTarget, openFlags);
+  try {
+    const fdStat = await fd.stat();
+    if (!fdStat.isFile()) {
+      return { kind: 'skip' };
+    }
+    const maxBytes = options?.maxBytes;
+    if (maxBytes !== undefined && fdStat.size > maxBytes) {
+      const buf = Buffer.alloc(maxBytes);
+      const { bytesRead } = await fd.read(buf, 0, maxBytes, 0);
+      return {
+        kind: 'file',
+        buf: buf.subarray(0, bytesRead),
+        size: fdStat.size,
+        truncated: true,
+      };
+    }
+    const buf = await fd.readFile();
+    return { kind: 'file', buf, size: fdStat.size, truncated: false };
+  } finally {
+    await fd.close();
+  }
+}
+
 async function getDiffTargetForScope(
   repoPath: string,
   scope: DiffScope,
@@ -586,14 +668,13 @@ export async function getRepoDiffSummary(params: {
 
     for (const relPath of untrackedPaths) {
       try {
-        const fullPath = assertSafeRepoPath(repoPath, relPath);
-        const st = await fs.stat(fullPath);
-        if (!st.isFile()) continue;
+        const diskEntry = await readSafeRepoDiskEntry(repoPath, relPath);
+        if (diskEntry.kind !== 'file' && diskEntry.kind !== 'symlink') continue;
 
         const category = categorizeFilePath(relPath);
         const prefixedPath = isMultiRepo ? `${member.displayName}/${relPath}` : relPath;
-        const buf = await fs.readFile(fullPath);
-        const binary = isBinaryBuffer(buf);
+        const buf = diskEntry.buf;
+        const binary = diskEntry.kind === 'file' && isBinaryBuffer(buf);
         // Uniform raw-byte fingerprint across summary and detail for all untracked files
         const rawByteFingerprint = sha256Hex(buf);
         const existingIdx = filesIndexByPath.get(relPath);
@@ -625,7 +706,7 @@ export async function getRepoDiffSummary(params: {
             viewedStatus,
             viewedAt,
           };
-        } else if (st.size > MAX_UNTRACKED_EAGER_BYTES || category === 'generated') {
+        } else if (diskEntry.size > MAX_UNTRACKED_EAGER_BYTES || category === 'generated') {
           const lineCount = buf.toString('utf8').split('\n').length;
           entry = {
             id: `${member.id}:${relPath}`,
@@ -737,7 +818,7 @@ export async function getSingleFileDiff(params: {
 }): Promise<FileDiffResponse> {
   const { member, scope, filePath, oldPath } = params;
   const repoPath = member.checkoutPath;
-  const safePath = assertSafeRepoPath(repoPath, filePath);
+  assertSafeRepoPath(repoPath, filePath);
   if (oldPath && oldPath !== filePath) {
     assertSafeRepoPath(repoPath, oldPath);
   }
@@ -774,9 +855,13 @@ export async function getSingleFileDiff(params: {
   }
 
   // Otherwise check untracked file on disk (read-only) with uniform raw-byte fingerprint
-  const buf = await fs.readFile(safePath);
+  const diskEntry = await readSafeRepoDiskEntry(repoPath, filePath);
+  if (diskEntry.kind !== 'file' && diskEntry.kind !== 'symlink') {
+    throw new Error(`File not found or unreadable in repository: ${filePath}`);
+  }
+  const buf = diskEntry.buf;
   const rawByteFingerprint = sha256Hex(buf);
-  if (isBinaryBuffer(buf)) {
+  if (diskEntry.kind === 'file' && isBinaryBuffer(buf)) {
     return {
       fileId: `${member.id}:${filePath}`,
       repoId: member.id,
@@ -807,13 +892,13 @@ export async function getFileContent(params: {
 }): Promise<FileContentResponse> {
   const { member, scope, filePath, side, oldPath } = params;
   const repoPath = member.checkoutPath;
-  const safePath = assertSafeRepoPath(repoPath, filePath);
+  assertSafeRepoPath(repoPath, filePath);
 
   if (side === 'new') {
-    let st: Awaited<ReturnType<typeof fs.stat>>;
-    try {
-      st = await fs.stat(safePath);
-    } catch {
+    const diskEntry = await readSafeRepoDiskEntry(repoPath, filePath, {
+      maxBytes: MAX_FILE_CONTENT_BYTES,
+    });
+    if (diskEntry.kind !== 'file' && diskEntry.kind !== 'symlink') {
       return {
         repoId: member.id,
         path: filePath,
@@ -823,56 +908,28 @@ export async function getFileContent(params: {
         lines: [],
       };
     }
-    if (st.size > MAX_FILE_CONTENT_BYTES) {
-      const fd = await fs.open(safePath, 'r');
-      try {
-        const buf = Buffer.alloc(MAX_FILE_CONTENT_BYTES);
-        const { bytesRead } = await fd.read(buf, 0, MAX_FILE_CONTENT_BYTES, 0);
-        const slice = buf.subarray(0, bytesRead);
-        if (isBinaryBuffer(slice)) {
-          return {
-            repoId: member.id,
-            path: filePath,
-            side,
-            totalLines: 0,
-            truncated: true,
-            lines: [],
-          };
-        }
-        const allLines = slice.toString('utf8').replace(/\r\n/g, '\n').split('\n');
-        return {
-          repoId: member.id,
-          path: filePath,
-          side,
-          totalLines: allLines.length,
-          truncated: true,
-          lines: allLines.slice(0, MAX_FILE_CONTENT_LINES),
-        };
-      } finally {
-        await fd.close();
-      }
-    }
 
-    const buf = await fs.readFile(safePath);
-    if (isBinaryBuffer(buf)) {
+    const buf = diskEntry.buf;
+    const byteTruncated = diskEntry.kind === 'file' && diskEntry.truncated;
+    if (diskEntry.kind === 'file' && isBinaryBuffer(buf)) {
       return {
         repoId: member.id,
         path: filePath,
         side,
         totalLines: 0,
-        truncated: false,
+        truncated: byteTruncated,
         lines: [],
       };
     }
     const allLines = buf.toString('utf8').replace(/\r\n/g, '\n').split('\n');
-    const truncated = allLines.length > MAX_FILE_CONTENT_LINES;
+    const lineTruncated = allLines.length > MAX_FILE_CONTENT_LINES;
     return {
       repoId: member.id,
       path: filePath,
       side,
       totalLines: allLines.length,
-      truncated,
-      lines: truncated ? allLines.slice(0, MAX_FILE_CONTENT_LINES) : allLines,
+      truncated: byteTruncated || lineTruncated,
+      lines: lineTruncated ? allLines.slice(0, MAX_FILE_CONTENT_LINES) : allLines,
     };
   }
 

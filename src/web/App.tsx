@@ -264,6 +264,7 @@ export const App: React.FC = () => {
               focusedViewModes={store.focusedViewModes}
               fileCommentNonces={store.fileCommentNonces}
               fileContentCache={store.fileContentCache}
+              diffErrors={store.diffErrors}
               jumpNonce={store.jumpState.nonce}
               jumpTarget={store.jumpState.target}
               flashLineTarget={store.flashLineTarget}
@@ -307,7 +308,7 @@ export const App: React.FC = () => {
               onEditComment={store.editComment}
               onDeleteComment={store.deleteComment}
               onCopyFormatted={(txt) => void copyTextToClipboard(txt)}
-              onDelivered={store.applyDeliveredComments}
+              onDeliver={store.deliverPendingComments}
             />
           </div>
         )}

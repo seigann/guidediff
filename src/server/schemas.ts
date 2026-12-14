@@ -7,6 +7,11 @@ const nonEmptyTrimmedString = (field: string) =>
     message: `Missing required field: ${field}`,
   });
 
+const nonEmptyRawString = (field: string) =>
+  z.string({ error: `Missing required field: ${field}` }).min(1, {
+    message: `Missing required field: ${field}`,
+  });
+
 export const diffScopeSchema = z.enum(['branch', 'uncommitted']);
 export const commentSideSchema = z.enum(['old', 'new']);
 export const botChatModeSchema = z.enum(['home', 'new']);
@@ -15,7 +20,7 @@ export const viewedSchema = z.object({
   ws: nonEmptyTrimmedString('ws'),
   scope: z.string().optional(),
   repoId: nonEmptyTrimmedString('repoId'),
-  filePath: nonEmptyTrimmedString('filePath'),
+  filePath: nonEmptyRawString('filePath'),
   fingerprint: nonEmptyTrimmedString('fingerprint'),
   viewed: z.boolean().optional().default(false),
 });
@@ -25,7 +30,7 @@ export const createCommentSchema = z.object({
   scope: z.string().optional(),
   repoId: nonEmptyTrimmedString('repoId'),
   repoName: z.string().optional(),
-  filePath: nonEmptyTrimmedString('filePath'),
+  filePath: nonEmptyRawString('filePath'),
   prefixedPath: z.string().optional(),
   side: z.string().optional(),
   startLine: z.number().int().min(0),

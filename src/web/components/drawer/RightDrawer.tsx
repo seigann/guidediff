@@ -17,6 +17,11 @@ import type {
   WorkspaceTopology,
 } from '../../../shared/types.js';
 import { fetchOrcaTargets } from '../../api.js';
+import type { CommentIntentTag } from '../../commentTags.js';
+import type {
+  DeliverPendingCommentsParams,
+  DeliverPendingCommentsResult,
+} from '../../store/reviewStore.js';
 import { DeliverTab } from './DeliverTab.js';
 import { NotesListTab } from './NotesListTab.js';
 import type { RightDrawerTab } from './types.js';
@@ -40,7 +45,7 @@ interface RightDrawerProps {
   onEditComment: (commentId: string, body: string) => Promise<void>;
   onDeleteComment: (commentId: string) => Promise<void>;
   onCopyFormatted: (text: string) => void;
-  onDelivered: (updatedComments: ReviewComment[], message: string) => void;
+  onDeliver: (params: DeliverPendingCommentsParams) => Promise<DeliverPendingCommentsResult>;
 }
 
 export const RightDrawer: React.FC<RightDrawerProps> = ({
@@ -60,7 +65,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   onEditComment,
   onDeleteComment,
   onCopyFormatted,
-  onDelivered,
+  onDeliver,
 }) => {
   const { t } = useTranslation();
 
@@ -71,6 +76,14 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   const [headerNote, setHeaderNote] = useState('');
   const [includeGuideSync, setIncludeGuideSync] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Persisted draft state across drawer tab switches / reopen (reset on workspace switch)
+  const [globalComposerOpen, setGlobalComposerOpen] = useState(false);
+  const [globalTag, setGlobalTag] = useState<CommentIntentTag>('');
+  const [globalBody, setGlobalBody] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTag, setEditTag] = useState<CommentIntentTag>('');
+  const [editBody, setEditBody] = useState('');
 
   const loadSeqRef = useRef(0);
   const fetchedWsRef = useRef<string | null>(null);
@@ -173,6 +186,12 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     setSelectedKey('');
     setError(null);
     setLoadingTargets(false);
+    setGlobalComposerOpen(false);
+    setGlobalTag('');
+    setGlobalBody('');
+    setEditingId(null);
+    setEditTag('');
+    setEditBody('');
   }, [wsPath]);
 
   useEffect(() => {
@@ -246,6 +265,18 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
           sortedComments={sortedComments}
           unsentCount={unsent.length}
           formattedCopyText={formattedCopyText}
+          globalComposerOpen={globalComposerOpen}
+          globalTag={globalTag}
+          globalBody={globalBody}
+          editingId={editingId}
+          editTag={editTag}
+          editBody={editBody}
+          onSetGlobalComposerOpen={setGlobalComposerOpen}
+          onSetGlobalTag={setGlobalTag}
+          onSetGlobalBody={setGlobalBody}
+          onSetEditingId={setEditingId}
+          onSetEditTag={setEditTag}
+          onSetEditBody={setEditBody}
           onJumpToComment={onJumpToComment}
           onCreateGlobalComment={onCreateGlobalComment}
           onEditComment={onEditComment}
@@ -286,7 +317,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             void loadTargets(wsPath);
           }}
           onCopyFormatted={onCopyFormatted}
-          onDelivered={onDelivered}
+          onDeliver={onDeliver}
           onDoneDeliver={() => onChangeTab('comments')}
         />
       )}
