@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import type {
   DiffViewMode,
   ReconciledReviewGuide,
@@ -33,9 +34,13 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   onToggleDiffStyle,
   onToggleGuideReadingMode,
 }) => {
+  const { t } = useTranslation();
   const repoLabel =
     topology?.mode === 'multi-repo'
-      ? `${topology.displayName} · ${topology.members.length} 仓`
+      ? t('statusBar.multiRepo', {
+          name: topology.displayName,
+          count: topology.members.length,
+        })
       : topology?.displayName || 'GuideDiff';
 
   return (
@@ -54,32 +59,42 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         {streamMode === 'guide' && guide && totalChapters > 0 && (
           <>
             <span data-testid="status-chapter">
-              第 {Math.min(totalChapters, activeChapterIndex + 1)} / {totalChapters} 章
+              {t('statusBar.chapterProgress', {
+                current: Math.min(totalChapters, activeChapterIndex + 1),
+                total: totalChapters,
+              })}
             </span>
             <button
               type="button"
               className="vs-status-btn"
               onClick={onToggleGuideReadingMode}
-              title="切换按章聚焦 / 全量流阅读模式"
+              title={t('statusBar.toggleReadingModeTitle')}
               data-testid="status-reading-mode-btn"
             >
-              {guideReadingMode === 'chapter' ? '按章聚焦' : '全量流'}
+              {guideReadingMode === 'chapter'
+                ? t('statusBar.modeChapter')
+                : t('statusBar.modeStream')}
             </button>
           </>
         )}
         {summary && (
           <span data-testid="status-viewed">
-            已阅 {summary.viewedFiles} / {summary.totalFiles}
+            {t('statusBar.viewedProgress', {
+              viewed: summary.viewedFiles,
+              total: summary.totalFiles,
+            })}
           </span>
         )}
         <button
           type="button"
           className="vs-status-btn"
           onClick={onToggleDiffStyle}
-          title="点击切换双栏 / 单栏 Diff"
+          title={t('statusBar.toggleDiffStyleTitle')}
           data-testid="status-diff-btn"
         >
-          {diffStyle === 'split' ? '双栏 Diff' : '单栏 Diff'}
+          {diffStyle === 'split'
+            ? t('statusBar.splitDiff')
+            : t('statusBar.unifiedDiff')}
         </button>
       </div>
     </footer>

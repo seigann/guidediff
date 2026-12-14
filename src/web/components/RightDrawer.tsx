@@ -9,6 +9,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   formatReviewNotes,
   getUnsentComments,
@@ -81,6 +82,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   onCopyFormatted,
   onDelivered,
 }) => {
+  const { t } = useTranslation();
   const [globalComposerOpen, setGlobalComposerOpen] = useState(false);
   const [globalTag, setGlobalTag] = useState<CommentIntentTag>('');
   const [globalBody, setGlobalBody] = useState('');
@@ -180,13 +182,13 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
       setTargets(res);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
-      setError(err instanceof Error ? err.message : '加载 Orca 目标失败');
+      setError(err instanceof Error ? err.message : t('drawer.loadTargetsError'));
     } finally {
       if (seq === loadSeqRef.current) {
         setLoadingTargets(false);
       }
     }
-  }, []);
+  }, [t]);
 
   // Unconditionally reset target cache and selection on workspace switch
   useEffect(() => {
@@ -249,7 +251,10 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
         type: 'bot',
         botName: b.name,
         chatMode: mode,
-        label: mode === 'new' ? `bot:${b.name} (新建专题会话)` : `bot:${b.name} (主会话)`,
+        label:
+          mode === 'new'
+            ? t('drawer.botNewChatLabel', { name: b.name })
+            : t('drawer.botHomeChatLabel', { name: b.name }),
       };
     }
     return null;
@@ -290,38 +295,41 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
       });
       onDelivered(
         res.comments,
-        `已发送 ${res.deliveredCount} 条批注至 ${res.targetLabel}`,
+        t('drawer.deliveredToast', {
+          count: res.deliveredCount,
+          target: res.targetLabel,
+        }),
       );
       onChangeTab('comments');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '发送失败');
+      setError(err instanceof Error ? err.message : t('drawer.sendFailed'));
     } finally {
       setSending(false);
     }
   };
 
   const deliverBtnLabel = sending
-    ? '发送中...'
+    ? t('drawer.sending')
     : selectedTarget?.type === 'session'
-      ? `发送到 Orca (${unsent.length})`
+      ? t('drawer.sendToOrca', { count: unsent.length })
       : selectedTarget?.type === 'bot'
-        ? `发送给 Bot (${unsent.length})`
-        : '选择目标后发送';
+        ? t('drawer.sendToBot', { count: unsent.length })
+        : t('drawer.selectTargetToSend');
 
   const renderCommentItem = (c: ReviewComment) => {
     const unsentFlag = isCommentUnsent(c);
     const isGlobal = isGlobalComment(c);
     const isFile = isFileLevelComment(c);
     const { baseName } = splitPathParts(c.filePath);
-    const title = isGlobal ? '全局评审意见' : baseName;
+    const title = isGlobal ? t('comments.globalTitle') : baseName;
     const loc = isGlobal
-      ? '全局意见'
+      ? t('comments.globalLoc')
       : isFile
-        ? '文件级'
+        ? t('comments.fileLevel')
         : c.startLine === c.endLine
           ? `L${c.startLine}`
           : `L${c.startLine}–L${c.endLine}`;
-    const sideHint = !isGlobal && !isFile && c.side === 'old' ? ' 旧' : '';
+    const sideHint = !isGlobal && !isFile && c.side === 'old' ? t('comments.oldSideShort') : '';
     const isEditing = editingId === c.id;
     const parsed = parseCommentTag(c.body);
     const tagMeta = getCommentTagMeta(parsed.tag);
@@ -338,16 +346,16 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
               {title} · {loc}
             </span>
             <div className="vs-composer-tags">
-              {COMMENT_TAGS.map((t) => (
+              {COMMENT_TAGS.map((tagOpt) => (
                 <button
-                  key={t.key}
+                  key={tagOpt.key}
                   type="button"
-                  className={`vs-tag-chip ${editTag === t.key ? `active ${t.cls}` : ''}`}
+                  className={`vs-tag-chip ${editTag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
                   onClick={() =>
-                    setEditTag((prev) => (prev === t.key ? '' : t.key))
+                    setEditTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))
                   }
                 >
-                  {t.label}
+                  {t(tagOpt.labelKey)}
                 </button>
               ))}
             </div>
@@ -376,7 +384,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                 className="vs-btn-ghost"
                 onClick={() => setEditingId(null)}
               >
-                取消
+                {t('comments.cancel')}
               </button>
               <button
                 type="button"
@@ -389,7 +397,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                   setEditingId(null);
                 }}
               >
-                保存
+                {t('comments.save')}
               </button>
             </div>
           </div>
@@ -404,13 +412,13 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
         onClick={() => {
           if (!isGlobal) onJumpToComment(c);
         }}
-        title={isGlobal ? '全局评审意见' : `${c.prefixedPath} (${loc})`}
+        title={isGlobal ? t('comments.globalTitle') : `${c.prefixedPath} (${loc})`}
         data-testid={`drawer-comment-${c.id}`}
       >
         <div className="vs-drawer-item-top">
           <span className="vs-drawer-item-head-left">
             {tagMeta && (
-              <span className={`vs-cmt-tag ${tagMeta.cls}`}>{tagMeta.label}</span>
+              <span className={`vs-cmt-tag ${tagMeta.cls}`}>{t(tagMeta.labelKey)}</span>
             )}
             <span className="vs-drawer-item-file">{title}</span>
             <span className="vs-cmt-loc">
@@ -419,7 +427,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             </span>
           </span>
           <span className={`vs-cmt-state ${!unsentFlag ? 'sent' : ''}`}>
-            {unsentFlag ? '待发' : '已发送'}
+            {unsentFlag ? t('comments.unsentShort') : t('comments.sent')}
           </span>
         </div>
 
@@ -438,21 +446,21 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
               setEditBody(parsed.text);
             }}
           >
-            编辑
+            {t('comments.edit')}
           </button>
           <button
             type="button"
             className="vs-cmt-op-btn"
             onClick={() => onCopyFormatted(c.body)}
           >
-            复制
+            {t('comments.copy')}
           </button>
           <button
             type="button"
             className="vs-cmt-op-btn danger"
             onClick={() => void onDeleteComment(c.id)}
           >
-            删除
+            {t('comments.delete')}
           </button>
         </div>
       </div>
@@ -471,7 +479,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             onClick={() => onChangeTab('comments')}
             data-testid="drawer-tab-comments"
           >
-            批注清单 ({comments.length})
+            {t('drawer.tabComments', { count: comments.length })}
           </button>
 
           <button
@@ -482,7 +490,9 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             onClick={() => onChangeTab('deliver')}
             data-testid="drawer-tab-deliver"
           >
-            {effectiveOrcaAvailable ? '发送到 Orca' : '发送给 Agent'}
+            {effectiveOrcaAvailable
+              ? t('drawer.tabSendOrca')
+              : t('drawer.tabSendAgent')}
           </button>
         </div>
 
@@ -490,8 +500,8 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
           type="button"
           className="vs-icon-btn"
           onClick={onClose}
-          title="关闭抽屉 (Mod+.)"
-          aria-label="关闭右侧抽屉"
+          title={t('drawer.closeTitle')}
+          aria-label={t('drawer.closeAria')}
         >
           <X size={13} strokeWidth={1.6} />
         </button>
@@ -503,24 +513,26 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             {globalComposerOpen ? (
               <div className="vs-composer">
                 <div className="vs-composer-top">
-                  <span className="vs-composer-loc">全局审阅意见</span>
+                  <span className="vs-composer-loc">{t('comments.globalTitle')}</span>
                   <div className="vs-composer-tags">
-                    {COMMENT_TAGS.map((t) => (
+                    {COMMENT_TAGS.map((tagOpt) => (
                       <button
-                        key={t.key}
+                        key={tagOpt.key}
                         type="button"
-                        className={`vs-tag-chip ${globalTag === t.key ? `active ${t.cls}` : ''}`}
+                        className={`vs-tag-chip ${globalTag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
                         onClick={() =>
-                          setGlobalTag((prev) => (prev === t.key ? '' : t.key))
+                          setGlobalTag((prev) =>
+                            prev === tagOpt.key ? '' : tagOpt.key,
+                          )
                         }
                       >
-                        {t.label}
+                        {t(tagOpt.labelKey)}
                       </button>
                     ))}
                   </div>
                 </div>
                 <textarea
-                  placeholder="输入整体评审结论、跨文件架构建议..."
+                  placeholder={t('comments.globalPlaceholder')}
                   value={globalBody}
                   onChange={(e) => setGlobalBody(e.target.value)}
                   onKeyDown={(e) => {
@@ -542,7 +554,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                       className="vs-btn-ghost"
                       onClick={() => setGlobalComposerOpen(false)}
                     >
-                      取消
+                      {t('comments.cancel')}
                     </button>
                     <button
                       type="button"
@@ -551,7 +563,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                       onClick={() => void handleSaveGlobal()}
                       data-testid="save-global-comment-btn"
                     >
-                      添加批注
+                      {t('comments.addComment')}
                     </button>
                   </div>
                 </div>
@@ -563,14 +575,12 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                 onClick={() => setGlobalComposerOpen(true)}
                 data-testid="add-global-comment-btn"
               >
-                + 添加全局评审意见
+                {t('drawer.addGlobalButton')}
               </button>
             )}
 
             {sortedComments.length === 0 && !globalComposerOpen && (
-              <div className="vs-drawer-empty">
-                暂无批注。划选代码右键，或悬停行号点击 + 即可添加。
-              </div>
+              <div className="vs-drawer-empty">{t('drawer.empty')}</div>
             )}
 
             {sortedComments.map(renderCommentItem)}
@@ -584,7 +594,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
               onClick={() => onCopyFormatted(formattedCopyText)}
               data-testid="copy-feedback-btn"
             >
-              复制全部
+              {t('drawer.copyAll')}
             </button>
             <button
               type="button"
@@ -593,7 +603,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
               onClick={() => onChangeTab('deliver')}
               data-testid="go-deliver-btn"
             >
-              预览并发送 ({unsent.length})
+              {t('drawer.previewAndSend', { count: unsent.length })}
             </button>
           </div>
         </>
@@ -602,16 +612,18 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
           <div className="vs-drawer-body" data-testid="agent-export-panel">
             <div className="deliver-toolbar">
               <span className="drawer-section-heading">
-                导出批注给 Coding Agent（{unsent.length} 条待发送）
+                {t('drawer.exportHeading', { count: unsent.length })}
               </span>
             </div>
 
             <div className="deliver-section">
-              <div className="drawer-section-heading">附加说明（可选）</div>
+              <div className="drawer-section-heading">
+                {t('drawer.headerNoteHeading')}
+              </div>
               <input
                 type="text"
                 className="text-input full"
-                placeholder="例如：请按以下评审意见逐项修复并补单测"
+                placeholder={t('drawer.headerNotePlaceholder')}
                 value={headerNote}
                 onChange={(e) => setHeaderNote(e.target.value)}
               />
@@ -620,7 +632,8 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             {guide && (
               <div className="deliver-sync-toggle" data-testid="guide-sync-toggle-row">
                 <span className="deliver-sync-toggle-label">
-                  附带导读同轮同步指令 <code className="vs-code">[guidediff-pair]</code>
+                  {t('drawer.includeSyncPrefix')}{' '}
+                  <code className="vs-code">[guidediff-pair]</code>
                 </span>
                 <button
                   type="button"
@@ -634,9 +647,11 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             )}
 
             <div className="deliver-section">
-              <div className="drawer-section-heading">格式化批注预览</div>
+              <div className="drawer-section-heading">
+                {t('drawer.previewHeading')}
+              </div>
               <pre className="vs-md-preview" data-testid="notes-preview">
-                {formattedAgentExport || '当前没有待发送的批注。'}
+                {formattedAgentExport || t('drawer.noPendingNotes')}
               </pre>
             </div>
           </div>
@@ -650,7 +665,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
               data-testid="copy-for-agent-btn"
             >
               <Copy size={12} />
-              复制批注（粘贴给 Agent）
+              {t('drawer.copyForAgent')}
             </button>
           </div>
         </>
@@ -659,7 +674,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
           <div className="vs-drawer-body">
             <div className="deliver-toolbar">
               <span className="drawer-section-heading">
-                投递目标（{unsent.length} 条待发送）
+                {t('drawer.deliverTargetsHeading', { count: unsent.length })}
               </span>
               <button
                 type="button"
@@ -669,7 +684,8 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                   void loadTargets(wsPath);
                 }}
                 disabled={loadingTargets}
-                title="刷新活跃会话与 Orca Bot"
+                title={t('drawer.refreshTargetsTitle')}
+                aria-label={t('drawer.refreshTargetsTitle')}
                 data-testid="refresh-targets-btn"
               >
                 <RefreshCw size={12} className={loadingTargets ? 'spin' : ''} />
@@ -679,9 +695,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             {error && <div className="alert-box danger">{error}</div>}
 
             {targets && !targets.orcaAvailable && (
-              <div className="alert-box amber">
-                当前未检测到本地 Orca 运行时，可点击底部「复制 Markdown」直接粘贴给 Agent。
-              </div>
+              <div className="alert-box amber">{t('drawer.orcaUnavailableNotice')}</div>
             )}
 
             {targets?.orcaAvailable && resolution.pairedSessionOffline && (
@@ -689,21 +703,25 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                 className="alert-box amber"
                 data-testid="paired-session-offline-alert"
               >
-                原配对会话已结束，已自动降级匹配可用目标。
+                {t('drawer.pairedOfflineNotice')}
               </div>
             )}
 
             {targets?.orcaAvailable && !selectedTarget && (
               <div className="guide-select-hint" data-testid="deliver-select-hint">
                 {resolution.matchedWorkspaceSessionCount >= 2
-                  ? `检测到 ${resolution.matchedWorkspaceSessionCount} 个当前工作区活跃会话，请明确选择一个目标。`
-                  : '未找到唯一匹配的当前工作区会话，请手动选择一个目标会话或 Bot。'}
+                  ? t('drawer.multiSessionsHint', {
+                      count: resolution.matchedWorkspaceSessionCount,
+                    })
+                  : t('drawer.noUniqueSessionHint')}
               </div>
             )}
 
             <div className="deliver-section">
               <div className="drawer-section-heading">
-                活跃 Agent 会话 ({resolution.orderedSessions.length})
+                {t('drawer.activeSessionsHeading', {
+                  count: resolution.orderedSessions.length,
+                })}
               </div>
               <div className="target-list">
                 {resolution.orderedSessions.slice(0, 10).map((s) => {
@@ -729,7 +747,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                               className="chip-accent"
                               data-testid="badge-paired-session"
                             >
-                              已配对
+                              {t('drawer.pairedBadge')}
                             </span>
                           )}
                           {!isPaired && s.matchesWorkspace && (
@@ -737,7 +755,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                               className="chip-success"
                               data-testid="badge-workspace-session"
                             >
-                              当前工作区
+                              {t('drawer.workspaceBadge')}
                             </span>
                           )}
                           <span className="chip-subtle">{s.agent}</span>
@@ -754,7 +772,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
 
             <div className="deliver-section">
               <div className="drawer-section-heading">
-                Orca Bots ({targets?.bots.length ?? 0})
+                {t('drawer.orcaBotsHeading', { count: targets?.bots.length ?? 0 })}
               </div>
               <div className="target-list">
                 {(targets?.bots ?? []).map((b) => {
@@ -785,7 +803,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                           {b.name}
                         </span>
                         {b.paused ? (
-                          <span className="chip-amber">已暂停</span>
+                          <span className="chip-amber">{t('drawer.pausedBadge')}</span>
                         ) : (
                           <div
                             className="mini-segmented"
@@ -802,7 +820,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                                 handleManualSelect(key);
                               }}
                             >
-                              主会话
+                              {t('drawer.botHomeChat')}
                             </button>
                             <button
                               type="button"
@@ -815,7 +833,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                                 handleManualSelect(key);
                               }}
                             >
-                              新专题
+                              {t('drawer.botNewChat')}
                             </button>
                           </div>
                         )}
@@ -832,11 +850,13 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             </div>
 
             <div className="deliver-section">
-              <div className="drawer-section-heading">附加说明（可选）</div>
+              <div className="drawer-section-heading">
+                {t('drawer.headerNoteHeading')}
+              </div>
               <input
                 type="text"
                 className="text-input full"
-                placeholder="例如：请按以下评审意见逐项修复并补单测"
+                placeholder={t('drawer.headerNotePlaceholder')}
                 value={headerNote}
                 onChange={(e) => setHeaderNote(e.target.value)}
               />
@@ -852,13 +872,13 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                 {previewOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 <span>
                   {guide
-                    ? '投递正文预览（已配对：自动附导读同步指令）'
-                    : 'Markdown 预览（仅含待发送）'}
+                    ? t('drawer.previewTogglePaired')
+                    : t('drawer.previewToggleDefault')}
                 </span>
               </button>
               {previewOpen && (
                 <pre className="vs-md-preview" data-testid="notes-preview">
-                  {formattedDeliverPreview || '当前没有待发送的批注。'}
+                  {formattedDeliverPreview || t('drawer.noPendingNotes')}
                 </pre>
               )}
             </div>
@@ -872,7 +892,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
               onClick={() => onCopyFormatted(formattedCopyText)}
               data-testid="deliver-copy-feedback-btn"
             >
-              复制 Markdown
+              {t('drawer.copyMarkdown')}
             </button>
             <button
               type="button"

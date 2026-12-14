@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Search } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { scoreFileSearch, splitPathParts } from '../../shared/fileTree.js';
 import type { DiffFileSummary } from '../../shared/types.js';
 
@@ -18,6 +19,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
   onClose,
   onSelectFile,
 }) => {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
 
@@ -66,7 +68,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
           <input
             type="text"
             className="quick-open-input"
-            placeholder="快速跳转到变更文件（支持跨仓模糊搜索）..."
+            placeholder={t('quickOpen.placeholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -92,7 +94,7 @@ export const QuickOpenModal: React.FC<QuickOpenModalProps> = ({
 
         <div className="quick-open-list">
           {matches.length === 0 && (
-            <div className="popover-empty">未找到匹配文件</div>
+            <div className="popover-empty">{t('quickOpen.noMatches')}</div>
           )}
           {matches.map((f, idx) => {
             const { dirPrefix, baseName } = splitPathParts(f.path);

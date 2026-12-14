@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { DiffFileSummary, StreamMode } from '../../shared/types.js';
 import { splitPathParts } from '../../shared/fileTree.js';
 
@@ -28,6 +29,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
   onSelectFocusedTab,
   onCloseFocusedTab,
 }) => {
+  const { t } = useTranslation();
   const isGuideActive = focusedFileId === null && streamMode === 'guide';
   const isAllActive = focusedFileId === null && streamMode === 'all';
 
@@ -35,7 +37,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
     <div
       className="vs-tabs"
       role="tablist"
-      aria-label="评审视图标签"
+      aria-label={t('tabs.ariaLabel')}
       data-testid="tab-strip"
     >
       <button
@@ -47,13 +49,13 @@ export const TabStrip: React.FC<TabStripProps> = ({
         title={
           guideSectionCount !== null
             ? guideIsStale
-              ? `导读（${guideSectionCount} 章，导读后有新改动）`
-              : `导读（${guideSectionCount} 章）`
-            : '导读'
+              ? t('tabs.guideStaleTitle', { count: guideSectionCount })
+              : t('tabs.guideTitle', { count: guideSectionCount })
+            : t('tabs.guide')
         }
         data-testid="tab-guide"
       >
-        <span>导读</span>
+        <span>{t('tabs.guide')}</span>
       </button>
 
       <button
@@ -64,7 +66,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
         onClick={() => onSelectStreamMode('all')}
         data-testid="tab-all-changes"
       >
-        <span>全部变更</span>
+        <span>{t('tabs.allChanges')}</span>
       </button>
 
       {openFileTabs.map((fileId) => {
@@ -110,8 +112,8 @@ export const TabStrip: React.FC<TabStripProps> = ({
                 e.stopPropagation();
                 onCloseFocusedTab(fileId);
               }}
-              title={`关闭 ${baseName}`}
-              aria-label={`关闭 ${baseName}`}
+              title={t('tabs.closeFile', { name: baseName })}
+              aria-label={t('tabs.closeFile', { name: baseName })}
               data-testid={`tab-close-${fileId}`}
             >
               <X size={11} />

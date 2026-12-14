@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkerPoolContextProvider } from '@pierre/diffs/react';
+import { useTranslation } from 'react-i18next';
 import {
   formatReviewNotes,
   getUnsentComments,
@@ -54,6 +55,7 @@ function getInitialViewFromUrl(): StreamMode | null {
 }
 
 export const App: React.FC = () => {
+  const { t } = useTranslation();
   const { prefs, setTheme, setGuideReadingMode, updateDiff, updateList } =
     useReviewPreferences();
 
@@ -214,7 +216,7 @@ export const App: React.FC = () => {
         document.title = `${data.workspace.displayName} · GuideDiff`;
       } catch (err) {
         if (seq !== loadSeqRef.current) return;
-        setError(err instanceof Error ? err.message : '加载工作区差异失败');
+        setError(err instanceof Error ? err.message : t('app.loadWorkspaceError'));
       } finally {
         if (seq === loadSeqRef.current) {
           setLoading(false);
@@ -407,7 +409,7 @@ export const App: React.FC = () => {
           }
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '更新已阅状态失败', true);
+        showToast(err instanceof Error ? err.message : t('app.updateViewedError'), true);
       }
     },
     [
@@ -671,7 +673,7 @@ export const App: React.FC = () => {
 
         // Keep summary fingerprint authoritative — NEVER overwrite f.fingerprint with detail hash!
         if (res.fingerprint && res.fingerprint !== file.fingerprint) {
-          showToast('该文件在磁盘上已有新改动，建议按 R 刷新以同步最新指纹');
+          showToast(t('app.fileChangedOnDiskToast'));
         }
 
         setReview((prev) => {
@@ -699,7 +701,7 @@ export const App: React.FC = () => {
           };
         });
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '加载差异失败', true);
+        showToast(err instanceof Error ? err.message : t('app.loadDiffError'), true);
       }
     },
     [effectiveWs, review, showToast],
@@ -801,7 +803,7 @@ export const App: React.FC = () => {
       });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('已添加批注');
+      showToast(t('app.commentAdded'));
     },
     [effectiveWs, review, mutationsDisabled, showToast],
   );
@@ -824,7 +826,7 @@ export const App: React.FC = () => {
       });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('已添加全局批注');
+      showToast(t('app.globalCommentAdded'));
     },
     [effectiveWs, review, mutationsDisabled, showToast],
   );
@@ -836,7 +838,7 @@ export const App: React.FC = () => {
       const res = await updateComment({ ws: effectiveWs, commentId, body });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('已更新批注');
+      showToast(t('app.commentUpdated'));
     },
     [effectiveWs, mutationsDisabled, showToast],
   );
@@ -848,7 +850,7 @@ export const App: React.FC = () => {
       const res = await deleteComment({ ws: effectiveWs, commentId });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('已删除批注');
+      showToast(t('app.commentDeleted'));
     },
     [effectiveWs, mutationsDisabled, showToast],
   );
@@ -858,7 +860,7 @@ export const App: React.FC = () => {
       if (!text) return;
       try {
         await navigator.clipboard.writeText(text);
-        showToast('已复制到剪贴板');
+        showToast(t('app.copiedToClipboard'));
       } catch {
         const ta = document.createElement('textarea');
         ta.value = text;
@@ -866,7 +868,7 @@ export const App: React.FC = () => {
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-        showToast('已复制到剪贴板');
+        showToast(t('app.copiedToClipboard'));
       }
     },
     [showToast],
@@ -1185,14 +1187,14 @@ export const App: React.FC = () => {
           <div className="vs-workbench sidebar-collapsed">
             <div className="vs-editor">
               <div className="empty-state">
-                <h3 className="error-title">无法加载工作区</h3>
+                <h3 className="error-title">{t('app.cannotLoadWorkspace')}</h3>
                 <p className="mono-error">{error}</p>
                 <button
                   type="button"
                   className="btn btn-primary btn-xs"
                   onClick={() => wsPath && void loadReview(wsPath, scope)}
                 >
-                  重试
+                  {t('app.retry')}
                 </button>
               </div>
             </div>
@@ -1201,11 +1203,12 @@ export const App: React.FC = () => {
           <div className="vs-workbench sidebar-collapsed">
             <div className="vs-editor">
               <div className="empty-state">
-                <h3>{loading ? '正在分析工作区差异...' : '请选择一个工作区开始评审'}</h3>
-                <p>
-                  支持单仓 Git 仓库 / Worktree 与多仓工作区（含 .orca-task-folder.json
-                  与子目录自动扫描）。
-                </p>
+                <h3>
+                  {loading
+                    ? t('app.analyzingWorkspace')
+                    : t('app.selectWorkspacePrompt')}
+                </h3>
+                <p>{t('app.selectWorkspaceHint')}</p>
               </div>
             </div>
           </div>

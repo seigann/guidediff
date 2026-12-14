@@ -71,6 +71,6 @@
 
 - **`v0.1–v0.3`**：单/多仓只读 Diff、`Viewed` 指纹追踪、批注去重投递、聚焦标签与键盘流、CLI 单源 `Guide` 强校验与漂移对账。
 - **`v0.4.0`**：更名为 `guidediff`、单仓双态（通用 Coding Agent + 内置 Orca 自动探测增强）、`ownerSessionId` 归属与三级预选、严格同源与服务端反查、`[guidediff-pair]` 同轮同步与内置技能。
-- **`v0.5.0`（当前）**：VS Code Modern 深浅双主题（`dark-plus` / `light-plus`）、按章聚焦 / 全量流双阅读模式、双栏分侧行级批注与意图标签（`[必改]` / `[建议]` / `[疑问]`）、单栏选区锁定与右键批注菜单、底部状态栏与批注跳转定位高亮。
+- **`v0.5.0`（当前）**：VS Code Modern 深浅双主题（`dark-plus` / `light-plus`）、中英双语 Web 国际化（`i18next` + `react-i18next`，自动语言识别与顶栏切换）、按章聚焦 / 全量流双阅读模式、双栏分侧行级批注与意图标签（`[必改]` / `[建议]` / `[疑问]` 兼容英文别名）、单栏选区锁定与右键批注菜单、底部状态栏与批注跳转定位高亮。
 - **`v0.6`（计划）**：`Since Last Review` 轮次增量复审，聚焦上轮批注投递后的增量 Diff；长期严守「三不做」低维护封顶。
 - **验收门禁**：`npm run typecheck && npm test && npm run build` 全绿 + 双模式（有 Orca / 无 Orca）无头浏览器实测 0 console/page 错误 + 全仓隐私扫描 0 命中。

@@ -6,7 +6,7 @@
 
 GuideDiff 将基于 `@pierre/diffs` 与 Shiki 的本地双栏/单栏 Diff 视图，与由当前 Coding Agent 直接编写的**分章导读（Guide）**结合在一起。在本地 `127.0.0.1` 打开任意单仓 worktree 或多仓目录，按概念与因果顺序阅读改动、留下双栏分侧行级批注，并将结构化批注回传给 Agent；全程对目标仓库只读。
 
-![GuideDiff Dark Modern 分章导读视图](./docs/assets/guide-dark.png)
+![GuideDiff Dark Modern 分章导读视图](./docs/assets/guide-dark-zh.png)
 
 ---
 
@@ -14,17 +14,17 @@ GuideDiff 将基于 `@pierre/diffs` 与 Shiki 的本地双栏/单栏 Diff 视图
 
 - **分章导读阅读**：将大型或跨仓改动组织为 1–8 个概念章节，附带总览摘要、文件级说明与受限安全 Markdown 渲染（支持 `**加粗**`、`` `行内代码` ``、列表、代码块及 `> [!IMPORTANT]` / `> [!WARNING]` 提示块），支持**按章聚焦**与**全量流**两种阅读模式。
 - **双栏分侧批注与审阅抽屉**：在双栏或单栏 Diff 中点击行号旁 `+`、拖拽多行或右键代码行（双栏下支持单栏文本选区锁定），在旧代码（左栏）或新代码（右栏）独立挂载批注卡片。支持 `[必改]` / `[建议]` / `[疑问]` 意图标签、批注抽屉一键定位并高亮目标行，并通过 `sentSnapshot` 避免多轮返工重复投递。
-- **VS Code Modern 深浅双主题**：内置 Dark Modern（`dark-plus`）与 Light Modern（`light-plus`）双主题，语法高亮在 Web Worker 异步执行，支持词级差异高亮与自定义 Diff 展示项。
+- **VS Code Modern 深浅双主题与中英双语界面（`en` / `zh-CN`）**：内置 Dark Modern（`dark-plus`）与 Light Modern（`light-plus`）双主题，语法高亮在 Web Worker 异步执行；支持英文与简体中文完整界面本地化，自动跟随浏览器语言，支持 `?lang=` 参数与顶栏一键切换。
 - **单仓与多仓只读 Diff 引擎**：自动识别单 Git 仓库/worktree、包含多个子 `.git` 仓库的父目录以及 Orca 任务目录（`.orca-task-folder.json`）。支持 `branch`（相对基线分支的已提交 + 未提交 + 未跟踪）与 `uncommitted` 两种范围，按文件内容指纹追踪 `Viewed` 已阅状态。
 - **通用 Coding Agent 开箱即用 + 内置 Orca 自动探测增强**：无需安装 Orca，即可配合 Claude Code、Codex、Cursor、Antigravity 等任意 Agent 使用，一键复制导读生成提示词与格式化批注。检测到本地 Orca CLI 时，自动启用工作区/会话发现、三级目标预选与一键直连投递。
 
 ### 双栏分侧批注与批注抽屉
 
-![GuideDiff 双栏分侧批注与批注抽屉](./docs/assets/comments-dark.png)
+![GuideDiff 双栏分侧批注与批注抽屉](./docs/assets/comments-dark-zh.png)
 
 ### Light Modern 浅色主题
 
-![GuideDiff Light Modern 浅色主题](./docs/assets/guide-light.png)
+![GuideDiff Light Modern 浅色主题](./docs/assets/guide-light-zh.png)
 
 ---
 

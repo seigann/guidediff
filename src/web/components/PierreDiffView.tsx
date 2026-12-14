@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, MessageSquare } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   parsePatchFiles,
   type AnnotationSide,
@@ -295,6 +296,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   onDeleteComment,
   onCopyText,
 }) => {
+  const { t } = useTranslation();
   const [draftSelection, setDraftSelection] = useState<DraftLineSelection | null>(
     null,
   );
@@ -949,9 +951,9 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
               <span>
                 {ctxMenu.hasSelection
                   ? ctxMenu.startLine === ctxMenu.endLine
-                    ? '对选中代码添加批注'
-                    : '对选中多行添加批注'
-                  : '在此行添加批注'}
+                    ? t('diffView.ctxCommentSelection')
+                    : t('diffView.ctxCommentLines')
+                  : t('diffView.ctxCommentLine')}
               </span>
             </span>
             <span className="vs-ctx-meta">
@@ -975,7 +977,11 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
           >
             <span className="vs-ctx-item-left">
               <Copy size={13} strokeWidth={1.5} />
-              <span>{ctxMenu.hasSelection ? '复制选中代码' : '复制此行'}</span>
+              <span>
+                {ctxMenu.hasSelection
+                  ? t('diffView.ctxCopySelection')
+                  : t('diffView.ctxCopyLine')}
+              </span>
             </span>
           </button>
         </div>,
@@ -992,7 +998,9 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
           {fileThreadsBlock}
           <div className="diff-placeholder">
             <span>
-              正在加载{viewMode === 'current' ? '当前' : '基线'}完整文件内容...
+              {viewMode === 'current'
+                ? t('diffView.loadingCurrentFile')
+                : t('diffView.loadingOriginalFile')}
             </span>
           </div>
         </>
@@ -1005,8 +1013,8 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
           <div className="diff-placeholder">
             <span>
               {viewMode === 'current'
-                ? '当前版本无文本内容（文件已删除或为空）'
-                : '基线版本无文本内容（新增文件或为空）'}
+                ? t('diffView.emptyCurrentFile')
+                : t('diffView.emptyOriginalFile')}
             </span>
           </div>
         </>
@@ -1047,7 +1055,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       <>
         {fileThreadsBlock}
         <div className="diff-placeholder">
-          <span>仅文件模式变更、纯重命名或空差异</span>
+          <span>{t('diffView.emptyDiff')}</span>
         </div>
       </>
     );

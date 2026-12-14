@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronDown, ExternalLink, MessageSquare } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { DiffFileSummary, FocusedFileViewMode } from '../../shared/types.js';
 import { splitPathParts } from '../../shared/fileTree.js';
 
@@ -39,6 +40,7 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
   onToggleViewed,
   onAddFileComment,
 }) => {
+  const { t } = useTranslation();
   const { dirPrefix, baseName } = splitPathParts(file.prefixedPath);
   const cleanDir = dirPrefix.replace(/\/$/, '');
   const isViewed = file.viewedStatus === 'viewed';
@@ -67,7 +69,10 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
         {(!isCollapsed || mode === 'focused') &&
           file.oldPath &&
           file.oldPath !== file.path && (
-            <span className="vs-file-rename" title={`原路径: ${file.oldPath}`}>
+            <span
+              className="vs-file-rename"
+              title={t('fileHeader.previousPathTitle', { path: file.oldPath })}
+            >
               ← {file.oldPath}
             </span>
           )}
@@ -81,8 +86,8 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
             className="vs-file-drift-dot"
             title={
               isChangedSinceViewed
-                ? '上次标已阅后该文件有新改动'
-                : '导读生成后该文件有新改动'
+                ? t('fileHeader.changedSinceViewedTitle')
+                : t('fileHeader.changedSinceGuideTitle')
             }
           />
         )}
@@ -96,14 +101,14 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
           <div
             className="mini-segmented"
             role="group"
-            aria-label="文件内容视角"
+            aria-label={t('fileHeader.viewModeAriaLabel')}
             data-testid="focused-view-mode-switch"
           >
             {(
               [
-                ['diff', 'Diff'],
-                ['current', 'Current'],
-                ['original', 'Original'],
+                ['diff', t('fileHeader.modeDiff')],
+                ['current', t('fileHeader.modeCurrent')],
+                ['original', t('fileHeader.modeOriginal')],
               ] as Array<[FocusedFileViewMode, string]>
             ).map(([val, label]) => {
               const disabled =
@@ -131,7 +136,7 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
             type="button"
             className="vs-file-open-btn"
             onClick={onOpenFocusedTab}
-            title="在独立聚焦标签中打开（支持 Diff / Current / Original）"
+            title={t('fileHeader.openFocusedTabTitle')}
             data-testid={`open-tab-${file.id}`}
           >
             <ExternalLink size={12} strokeWidth={1.5} />
@@ -147,7 +152,7 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
           type="button"
           className={`vs-file-cmt-btn ${commentCount > 0 ? 'has-comments' : ''}`}
           onClick={onAddFileComment}
-          title="添加文件级批注"
+          title={t('fileHeader.addFileCommentTitle')}
           data-testid={`file-comment-btn-${file.id}`}
         >
           <MessageSquare size={12.5} strokeWidth={1.45} />
@@ -158,10 +163,14 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
           type="button"
           className={`vs-check-btn ${isViewed ? 'checked' : ''}`}
           onClick={onToggleViewed}
-          title={isViewed ? '取消已阅' : '标记已阅'}
+          title={
+            isViewed
+              ? t('fileHeader.unmarkViewedTitle')
+              : t('fileHeader.markViewedTitle')
+          }
           data-testid={`header-viewed-${file.id}`}
         >
-          {isViewed ? '✓ 已阅' : '标记已阅'}
+          {isViewed ? t('fileHeader.viewedLabel') : t('fileHeader.markViewedLabel')}
         </button>
       </div>
     </div>

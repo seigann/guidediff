@@ -7,6 +7,7 @@ import {
   Columns2,
   Eye,
   EyeOff,
+  Languages,
   Minus,
   Moon,
   PanelLeft,
@@ -17,6 +18,7 @@ import {
   SlidersHorizontal,
   Sun,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type {
   DiffBgIntensity,
   DiffFileSummary,
@@ -28,6 +30,7 @@ import type {
   WorkspaceListItem,
   WorkspaceTopology,
 } from '../../shared/types.js';
+import { getActiveLocale, setAppLocale } from '../i18n.js';
 import type { DiffDisplayOptions } from '../preferences.js';
 import { TabStrip } from './TabStrip.js';
 
@@ -98,6 +101,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSetTheme,
   onUpdateDiffOptions,
 }) => {
+  const { t, i18n } = useTranslation();
+  const activeLocale = getActiveLocale();
   const [wsOpen, setWsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [customPath, setCustomPath] = useState('');
@@ -151,7 +156,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`vs-icon-btn ${sidebarOpen ? 'active' : ''}`}
           onClick={onToggleSidebar}
-          title={sidebarOpen ? '收起侧边栏 (Mod+B)' : '展开侧边栏 (Mod+B)'}
+          title={sidebarOpen ? t('topbar.collapseSidebar') : t('topbar.expandSidebar')}
           aria-expanded={sidebarOpen}
           data-testid="toggle-sidebar-btn"
         >
@@ -163,11 +168,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             className="vs-ws-trigger"
             onClick={() => setWsOpen((v) => !v)}
-            title={currentWsPath || '点击切换工作区 / 仓库'}
+            title={currentWsPath || t('topbar.selectWorkspaceTooltip')}
             data-testid="workspace-switcher-btn"
           >
             <span className="vs-ws-label">
-              {topology?.displayName || currentWsPath || '选择工作区'}
+              {topology?.displayName ||
+                currentWsPath ||
+                t('topbar.selectWorkspacePlaceholder')}
             </span>
             <ChevronDown size={12} className="vs-ws-caret" />
           </button>
@@ -178,19 +185,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <input
                   type="text"
                   className="text-input"
-                  placeholder="输入本地绝对路径（单仓或多仓目录）..."
+                  placeholder={t('topbar.customPathPlaceholder')}
                   value={customPath}
                   onChange={(e) => setCustomPath(e.target.value)}
                 />
                 <button type="submit" className="btn btn-primary btn-xs">
-                  打开
+                  {t('topbar.open')}
                 </button>
               </form>
 
               <div className="ws-list">
                 {workspaces.length === 0 && (
                   <div className="popover-empty">
-                    暂无已发现的工作区，可直接在上方输入路径打开
+                    {t('topbar.noWorkspacesFound')}
                   </div>
                 )}
                 {workspaces.map((ws) => {
@@ -208,9 +215,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <div className="ws-item-top">
                         <span className="ws-item-name">{ws.displayName}</span>
                         <div className="ws-item-badges">
-                          {ws.isTaskFolder && <span className="chip-accent">多仓</span>}
+                          {ws.isTaskFolder && (
+                            <span className="chip-accent">
+                              {t('topbar.multiRepoBadge')}
+                            </span>
+                          )}
                           {ws.source === 'recent' && (
-                            <span className="chip-subtle">最近</span>
+                            <span className="chip-subtle">
+                              {t('topbar.recentBadge')}
+                            </span>
                           )}
                           {isActive && <Check size={13} className="accent-icon" />}
                         </div>
@@ -239,12 +252,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           onCloseFocusedTab={onCloseFocusedTab}
         />
 
-        <div className="vs-tab-actions">
+        <div className="vs-tab-actions" data-locale={i18n.language}>
           <button
             type="button"
             className="vs-icon-btn"
             onClick={onOpenQuickOpen}
-            title="快速搜索文件 (Mod+P)"
+            title={t('topbar.quickOpenTitle')}
+            aria-label={t('topbar.quickOpenTitle')}
             data-testid="quick-open-btn"
           >
             <Search size={14} strokeWidth={1.5} />
@@ -254,7 +268,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             className={`vs-icon-btn ${onlyUnviewed ? 'active' : ''}`}
             onClick={onToggleOnlyUnviewed}
-            title={onlyUnviewed ? '显示全部文件（含已阅）' : '隐藏已阅文件'}
+            title={
+              onlyUnviewed
+                ? t('topbar.showAllFilesTitle')
+                : t('topbar.hideViewedFilesTitle')
+            }
+            aria-label={
+              onlyUnviewed
+                ? t('topbar.showAllFilesTitle')
+                : t('topbar.hideViewedFilesTitle')
+            }
             aria-pressed={onlyUnviewed}
             data-testid="filter-unviewed-btn"
           >
@@ -269,7 +292,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             className="vs-icon-btn"
             onClick={onToggleCollapseAll}
-            title={allCollapsed ? '展开全部文件' : '折叠全部文件'}
+            title={
+              allCollapsed
+                ? t('topbar.expandAllFilesTitle')
+                : t('topbar.collapseAllFilesTitle')
+            }
+            aria-label={
+              allCollapsed
+                ? t('topbar.expandAllFilesTitle')
+                : t('topbar.collapseAllFilesTitle')
+            }
             data-testid="collapse-all-btn"
           >
             {allCollapsed ? (
@@ -289,8 +321,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             }
             title={
               diffOptions.diffStyle === 'split'
-                ? '当前双栏，点击切换为单栏 (Unified)'
-                : '当前单栏，点击切换为双栏 (Split)'
+                ? t('topbar.switchToUnifiedTitle')
+                : t('topbar.switchToSplitTitle')
+            }
+            aria-label={
+              diffOptions.diffStyle === 'split'
+                ? t('topbar.switchToUnifiedTitle')
+                : t('topbar.switchToSplitTitle')
             }
             data-testid="toggle-diff-style-btn"
           >
@@ -307,8 +344,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onSetTheme(theme === 'dark' ? 'light' : 'dark')}
             title={
               theme === 'dark'
-                ? '切换为 Light Modern 浅色主题'
-                : '切换为 Dark Modern 暗色主题'
+                ? t('topbar.switchToLightThemeTitle')
+                : t('topbar.switchToDarkThemeTitle')
+            }
+            aria-label={
+              theme === 'dark'
+                ? t('topbar.switchToLightThemeTitle')
+                : t('topbar.switchToDarkThemeTitle')
             }
             data-testid="theme-toggle-btn"
           >
@@ -319,12 +361,25 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </button>
 
+          <button
+            type="button"
+            className="vs-lang-btn"
+            onClick={() => setAppLocale(activeLocale === 'en' ? 'zh-CN' : 'en')}
+            title={t('topbar.switchLanguageTitle')}
+            aria-label={t('topbar.switchLanguageTitle')}
+            data-testid="language-toggle-btn"
+          >
+            <Languages size={13} strokeWidth={1.5} />
+            <span>{t('topbar.languageShortLabel')}</span>
+          </button>
+
           <div className="popover-anchor" ref={optionsPopoverRef}>
             <button
               type="button"
               className={`vs-icon-btn ${optionsOpen ? 'active' : ''}`}
               onClick={() => setOptionsOpen((v) => !v)}
-              title="Diff 显示选项（自动换行、行号、高亮、主题等）"
+              title={t('topbar.diffOptionsTitle')}
+              aria-label={t('topbar.diffOptionsTitle')}
               aria-expanded={optionsOpen}
               data-testid="diff-options-btn"
             >
@@ -337,7 +392,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 data-testid="diff-options-popover"
               >
                 <div className="opt-row">
-                  <span>自动换行 (Wrap)</span>
+                  <span>{t('topbar.options.wrapLines')}</span>
                   <button
                     type="button"
                     role="switch"
@@ -352,7 +407,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
 
                 <div className="opt-row">
-                  <span>显示行号</span>
+                  <span>{t('topbar.options.lineNumbers')}</span>
                   <button
                     type="button"
                     role="switch"
@@ -367,7 +422,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
 
                 <div className="opt-row">
-                  <span>行背景高亮</span>
+                  <span>{t('topbar.options.lineBackground')}</span>
                   <button
                     type="button"
                     role="switch"
@@ -386,9 +441,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <div className="mini-segmented full">
                       {(
                         [
-                          ['subtle', 'Subtle'],
-                          ['normal', 'Normal'],
-                          ['strong', 'Strong'],
+                          ['subtle', t('topbar.options.bgSubtle')],
+                          ['normal', t('topbar.options.bgNormal')],
+                          ['strong', t('topbar.options.bgStrong')],
                         ] as Array<[DiffBgIntensity, string]>
                       ).map(([val, label]) => (
                         <button
@@ -405,13 +460,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 )}
 
                 <div className="opt-row">
-                  <span>缩略图 (Minimap)</span>
+                  <span>{t('topbar.options.minimap')}</span>
                   <div className="mini-segmented">
                     {(
                       [
-                        ['auto', 'Auto'],
-                        ['always', 'Always'],
-                        ['off', 'Off'],
+                        ['auto', t('topbar.options.minimapAuto')],
+                        ['always', t('topbar.options.minimapAlways')],
+                        ['off', t('topbar.options.minimapOff')],
                       ] as Array<[MinimapMode, string]>
                     ).map(([val, label]) => (
                       <button
@@ -429,13 +484,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="popover-divider" />
 
                 <div className="opt-row">
-                  <span>变更标记</span>
+                  <span>{t('topbar.options.indicators')}</span>
                   <div className="mini-segmented">
                     {(
                       [
-                        ['bars', 'Bars'],
-                        ['classic', '+ / −'],
-                        ['none', 'None'],
+                        ['bars', t('topbar.options.indicatorsBars')],
+                        ['classic', t('topbar.options.indicatorsClassic')],
+                        ['none', t('topbar.options.indicatorsNone')],
                       ] as Array<[DiffIndicatorsMode, string]>
                     ).map(([val, label]) => (
                       <button
@@ -451,14 +506,14 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
 
                 <div className="opt-row-col">
-                  <span className="opt-label">行内词级高亮</span>
+                  <span className="opt-label">{t('topbar.options.inlineDiff')}</span>
                   <div className="mini-segmented full">
                     {(
                       [
-                        ['word-alt', 'Smart'],
-                        ['word', 'Word'],
-                        ['char', 'Char'],
-                        ['none', 'None'],
+                        ['word-alt', t('topbar.options.inlineSmart')],
+                        ['word', t('topbar.options.inlineWord')],
+                        ['char', t('topbar.options.inlineChar')],
+                        ['none', t('topbar.options.inlineNone')],
                       ] as Array<[LineDiffTypeMode, string]>
                     ).map(([val, label]) => (
                       <button
@@ -474,7 +529,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
 
                 <div className="opt-row">
-                  <span>Tab 宽度</span>
+                  <span>{t('topbar.options.tabSize')}</span>
                   <div className="stepper">
                     <button
                       type="button"
@@ -484,7 +539,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           tabSize: Math.max(1, diffOptions.tabSize - 1),
                         })
                       }
-                      aria-label="减小 Tab 宽度"
+                      aria-label={t('topbar.options.decreaseTabSize')}
                     >
                       <Minus size={11} />
                     </button>
@@ -497,7 +552,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           tabSize: Math.min(8, diffOptions.tabSize + 1),
                         })
                       }
-                      aria-label="增大 Tab 宽度"
+                      aria-label={t('topbar.options.increaseTabSize')}
                     >
                       <Plus size={11} />
                     </button>
@@ -505,7 +560,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </div>
 
                 <div className="opt-row">
-                  <span>展开整文件上下文</span>
+                  <span>{t('topbar.options.expandUnchanged')}</span>
                   <button
                     type="button"
                     role="switch"
@@ -522,7 +577,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="popover-divider" />
 
                 <div className="opt-row">
-                  <span>界面主题</span>
+                  <span>{t('topbar.options.theme')}</span>
                   <div className="mini-segmented">
                     <button
                       type="button"
@@ -531,7 +586,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       data-testid="opt-theme-dark"
                     >
                       <Moon size={11} />
-                      Dark
+                      {t('topbar.options.themeDark')}
                     </button>
                     <button
                       type="button"
@@ -540,7 +595,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                       data-testid="opt-theme-light"
                     >
                       <Sun size={11} />
-                      Light
+                      {t('topbar.options.themeLight')}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="opt-row">
+                  <span>{t('topbar.options.language')}</span>
+                  <div className="mini-segmented">
+                    <button
+                      type="button"
+                      className={`mini-seg-btn ${activeLocale === 'en' ? 'active' : ''}`}
+                      onClick={() => setAppLocale('en')}
+                      data-testid="opt-lang-en"
+                    >
+                      English
+                    </button>
+                    <button
+                      type="button"
+                      className={`mini-seg-btn ${activeLocale === 'zh-CN' ? 'active' : ''}`}
+                      onClick={() => setAppLocale('zh-CN')}
+                      data-testid="opt-lang-zh"
+                    >
+                      简体中文
                     </button>
                   </div>
                 </div>
@@ -553,7 +630,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="vs-icon-btn"
             onClick={onRefresh}
             disabled={loading}
-            title="刷新差异 (R)"
+            title={t('topbar.refreshTitle')}
+            aria-label={t('topbar.refreshTitle')}
             data-testid="refresh-btn"
           >
             <RefreshCw size={14} strokeWidth={1.5} className={loading ? 'spin' : ''} />
@@ -565,15 +643,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={onToggleRightDrawer}
             title={
               orcaAvailable
-                ? '打开批注清单与 Orca 投递抽屉 (Mod+.)'
-                : '打开批注清单与 Agent 导出抽屉 (Mod+.)'
+                ? t('topbar.drawerToggleOrcaTitle')
+                : t('topbar.drawerToggleAgentTitle')
             }
             aria-expanded={rightDrawerOpen}
             data-testid="toggle-right-drawer-btn"
           >
             {unsentCount > 0 && <span className="vs-draft-dot" />}
             <span data-testid="drawer-comment-badge">
-              {totalComments > 0 ? `批注 · ${totalComments}` : '批注'}
+              {totalComments > 0
+                ? t('topbar.commentsButtonWithCount', { count: totalComments })
+                : t('topbar.commentsButton')}
             </span>
           </button>
         </div>

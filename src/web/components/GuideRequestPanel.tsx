@@ -7,6 +7,7 @@ import {
   Send,
   Terminal,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   buildGuideBriefCommand,
   buildGuideRequestInstruction,
@@ -41,6 +42,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
   onCopyText,
   onRefresh,
 }) => {
+  const { t } = useTranslation();
   const [targets, setTargets] = useState<OrcaTargetsResponse | null>(null);
   const [loadingTargets, setLoadingTargets] = useState(false);
   const [selectedKey, setSelectedKey] = useState('');
@@ -71,7 +73,9 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
       setTargets(res);
     } catch (err) {
       if (signal?.cancelled) return;
-      setError(err instanceof Error ? err.message : '加载 Orca 会话与 Bot 失败');
+      setError(
+        err instanceof Error ? err.message : t('guideRequest.loadTargetsError'),
+      );
     } finally {
       if (!signal?.cancelled) {
         setLoadingTargets(false);
@@ -135,11 +139,13 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
         targetId: b.name,
         chatMode,
         label:
-          chatMode === 'new' ? `bot:${b.name} (新专题)` : `bot:${b.name} (主会话)`,
+          chatMode === 'new'
+            ? t('drawer.botNewChatLabel', { name: b.name })
+            : t('drawer.botHomeChatLabel', { name: b.name }),
       };
     }
     return null;
-  }, [targets, selectedKey, botChatModes]);
+  }, [targets, selectedKey, botChatModes, t]);
 
   const handleRequestGuide = async () => {
     if (!resolvedSelection || sending || disabled) return;
@@ -159,7 +165,9 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
       });
       setNotifiedLabel(res.targetLabel);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '发送导读请求失败');
+      setError(
+        err instanceof Error ? err.message : t('guideRequest.requestFailed'),
+      );
     } finally {
       setSending(false);
     }
@@ -171,10 +179,14 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
   };
 
   const actionText =
-    variant === 'stale' ? '通知 Orca 会话更新导读' : '通知 Orca 会话生成导读';
+    variant === 'stale'
+      ? t('guideRequest.notifyUpdateAction')
+      : t('guideRequest.notifyGenerateAction');
 
   const copyPromptLabel =
-    variant === 'stale' ? '一键复制导读更新提示词' : '一键复制导读生成提示词';
+    variant === 'stale'
+      ? t('guideRequest.copyUpdatePrompt')
+      : t('guideRequest.copyGeneratePrompt');
 
   return (
     <div
@@ -190,7 +202,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
             >
               <div className="guide-notified-text">
                 <CheckCircle2 size={14} />
-                <span>已复制提示词，粘贴给你的 Coding Agent 即可生成导读</span>
+                <span>{t('guideRequest.promptCopiedNotice')}</span>
               </div>
               <button
                 type="button"
@@ -198,7 +210,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                 onClick={onRefresh}
               >
                 <RefreshCw size={11} />
-                刷新 (R)
+                {t('guideRequest.refreshBtn')}
               </button>
             </div>
           )}
@@ -215,20 +227,23 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
               <span>{copyPromptLabel}</span>
             </button>
             <span className="guide-select-hint">
-              适用于 Claude Code、Codex、Cursor、Antigravity 等任意 Coding Agent
+              {t('guideRequest.genericAgentHint')}
             </span>
           </div>
         </div>
       ) : (
         <div className="guide-request-section">
           <div className="guide-request-header">
-            <span className="drawer-section-heading">选择目标 Orca 会话或 Bot</span>
+            <span className="drawer-section-heading">
+              {t('guideRequest.selectTargetHeading')}
+            </span>
             <button
               type="button"
               className="micro-icon-btn"
               onClick={() => void loadTargets(workspaceRoot)}
               disabled={loadingTargets}
-              title="刷新 Orca 会话列表"
+              title={t('guideRequest.refreshTargetsTitle')}
+              aria-label={t('guideRequest.refreshTargetsTitle')}
             >
               <RefreshCw size={12} className={loadingTargets ? 'spin' : ''} />
             </button>
@@ -237,10 +252,15 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
           {error && <div className="alert-box danger">{error}</div>}
 
           {notifiedLabel && (
-            <div className="alert-box success guide-notified-box" data-testid="guide-notified-status">
+            <div
+              className="alert-box success guide-notified-box"
+              data-testid="guide-notified-status"
+            >
               <div className="guide-notified-text">
                 <CheckCircle2 size={14} />
-                <span>已通知对应会话（{notifiedLabel}），写入完成后按 R 刷新</span>
+                <span>
+                  {t('guideRequest.notifiedNotice', { target: notifiedLabel })}
+                </span>
               </div>
               <button
                 type="button"
@@ -248,14 +268,14 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                 onClick={onRefresh}
               >
                 <RefreshCw size={11} />
-                刷新 (R)
+                {t('guideRequest.refreshBtn')}
               </button>
             </div>
           )}
 
           {targets?.orcaAvailable && resolution.pairedSessionOffline && (
             <div className="alert-box amber" data-testid="guide-paired-offline-alert">
-              原配对会话已结束，已自动降级匹配可用目标。
+              {t('guideRequest.pairedOfflineNotice')}
             </div>
           )}
 
@@ -263,11 +283,15 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
             <div className="guide-target-columns">
               <div className="guide-target-col">
                 <div className="guide-target-col-title">
-                  活跃会话 ({resolution.orderedSessions.length})
+                  {t('guideRequest.activeSessionsHeading', {
+                    count: resolution.orderedSessions.length,
+                  })}
                 </div>
                 <div className="target-list guide-target-list">
                   {resolution.orderedSessions.length === 0 ? (
-                    <div className="guide-target-empty">暂无活跃会话</div>
+                    <div className="guide-target-empty">
+                      {t('guideRequest.noActiveSessions')}
+                    </div>
                   ) : (
                     resolution.orderedSessions.slice(0, 8).map((s) => {
                       const key = `session:${s.orcaSessionId}`;
@@ -292,11 +316,13 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                                   className="chip-accent"
                                   data-testid="guide-badge-paired-session"
                                 >
-                                  已配对会话
+                                  {t('guideRequest.pairedSessionBadge')}
                                 </span>
                               )}
                               {!isPaired && s.matchesWorkspace && (
-                                <span className="chip-success">当前工作区会话</span>
+                                <span className="chip-success">
+                                  {t('guideRequest.workspaceSessionBadge')}
+                                </span>
                               )}
                               <span className="chip-subtle">{s.agent}</span>
                             </span>
@@ -313,11 +339,13 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
 
               <div className="guide-target-col">
                 <div className="guide-target-col-title">
-                  Orca Bots ({targets.bots.length})
+                  {t('guideRequest.orcaBotsHeading', { count: targets.bots.length })}
                 </div>
                 <div className="target-list guide-target-list">
                   {targets.bots.length === 0 ? (
-                    <div className="guide-target-empty">暂无可用 Bot</div>
+                    <div className="guide-target-empty">
+                      {t('guideRequest.noBotsAvailable')}
+                    </div>
                   ) : (
                     targets.bots.map((b) => {
                       const key = `bot:${b.name}`;
@@ -347,7 +375,9 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                               {b.name}
                             </span>
                             {b.paused ? (
-                              <span className="chip-amber">已暂停</span>
+                              <span className="chip-amber">
+                                {t('guideRequest.pausedBadge')}
+                              </span>
                             ) : (
                               <div
                                 className="mini-segmented"
@@ -364,7 +394,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                                     handleManualSelect(key);
                                   }}
                                 >
-                                  主会话
+                                  {t('guideRequest.botHomeChat')}
                                 </button>
                                 <button
                                   type="button"
@@ -377,7 +407,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
                                     handleManualSelect(key);
                                   }}
                                 >
-                                  新专题
+                                  {t('guideRequest.botNewChat')}
                                 </button>
                               </div>
                             )}
@@ -405,13 +435,15 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
               data-testid="request-guide-submit-btn"
             >
               <Send size={13} />
-              <span>{sending ? '正在通知会话...' : actionText}</span>
+              <span>{sending ? t('guideRequest.notifying') : actionText}</span>
             </button>
             {!resolvedSelection && targets?.orcaAvailable && (
               <span className="guide-select-hint" data-testid="guide-select-hint">
                 {resolution.matchedWorkspaceSessionCount >= 2
-                  ? `检测到 ${resolution.matchedWorkspaceSessionCount} 个当前工作区活跃会话，请明确选择一个目标`
-                  : '请先在上方选择一个目标会话或 Bot'}
+                  ? t('guideRequest.multiSessionsHint', {
+                      count: resolution.matchedWorkspaceSessionCount,
+                    })
+                  : t('guideRequest.selectTargetHint')}
               </span>
             )}
           </div>
@@ -420,7 +452,9 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
 
       <div className="guide-cli-box">
         <div className="guide-cli-header">
-          <span className="drawer-section-heading">CLI 命令（单源写入）</span>
+          <span className="drawer-section-heading">
+            {t('guideRequest.cliHeading')}
+          </span>
           <button
             type="button"
             className="btn btn-xs"
@@ -428,7 +462,7 @@ export const GuideRequestPanel: React.FC<GuideRequestPanelProps> = ({
             data-testid="copy-guide-brief-cmd-btn"
           >
             <Copy size={11} />
-            复制命令
+            {t('guideRequest.copyCommand')}
           </button>
         </div>
         <pre className="guide-cli-code" data-testid="guide-brief-cmd">

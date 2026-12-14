@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -20,6 +20,24 @@
         } catch (e) {
           document.documentElement.dataset.vsTheme = 'dark';
           document.documentElement.style.colorScheme = 'dark';
+        }
+        try {
+          var norm = function (v) {
+            if (!v) return null;
+            var s = String(v).trim().toLowerCase().replace(/_/g, '-');
+            if (s === 'zh' || s.indexOf('zh-') === 0) return 'zh-CN';
+            if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+            return null;
+          };
+          var params = new URLSearchParams(window.location.search);
+          var lang =
+            norm(params.get('lang')) ||
+            norm(localStorage.getItem('guidediff.locale')) ||
+            norm(navigator.language) ||
+            'en';
+          document.documentElement.lang = lang;
+        } catch (e) {
+          document.documentElement.lang = 'en';
         }
       })();
     </script>

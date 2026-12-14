@@ -1,21 +1,35 @@
 export type CommentIntentTag = '' | 'must' | 'sug' | 'ask';
 
+export type CommentTagLabelKey =
+  | 'comments.tags.must'
+  | 'comments.tags.sug'
+  | 'comments.tags.ask';
+
 export interface CommentTagMeta {
   key: Exclude<CommentIntentTag, ''>;
   label: string;
+  labelKey: CommentTagLabelKey;
   cls: 'must' | 'sug' | 'ask';
 }
 
 export const COMMENT_TAGS: CommentTagMeta[] = [
-  { key: 'must', label: '必改', cls: 'must' },
-  { key: 'sug', label: '建议', cls: 'sug' },
-  { key: 'ask', label: '疑问', cls: 'ask' },
+  { key: 'must', label: '必改', labelKey: 'comments.tags.must', cls: 'must' },
+  { key: 'sug', label: '建议', labelKey: 'comments.tags.sug', cls: 'sug' },
+  { key: 'ask', label: '疑问', labelKey: 'comments.tags.ask', cls: 'ask' },
 ];
 
 const LABEL_TO_KEY: Record<string, Exclude<CommentIntentTag, ''>> = {
   必改: 'must',
   建议: 'sug',
   疑问: 'ask',
+  blocker: 'must',
+  'must-fix': 'must',
+  'must fix': 'must',
+  must: 'must',
+  suggestion: 'sug',
+  sug: 'sug',
+  question: 'ask',
+  ask: 'ask',
 };
 
 const KEY_TO_LABEL: Record<Exclude<CommentIntentTag, ''>, string> = {
@@ -24,11 +38,13 @@ const KEY_TO_LABEL: Record<Exclude<CommentIntentTag, ''>, string> = {
   ask: '疑问',
 };
 
-const TAG_PREFIX_RE = /^\[(必改|建议|疑问)\]\s*/;
+const TAG_PREFIX_RE =
+  /^\[(必改|建议|疑问|blocker|must-fix|must fix|must|suggestion|sug|question|ask)\]\s*/i;
 
 /**
- * Parse an optional leading `[必改]` / `[建议]` / `[疑问]` tag prefix from a
- * stored comment body without modifying backend storage schema.
+ * Parse an optional leading intent tag prefix (`[必改]` / `[建议]` / `[疑问]`
+ * or English equivalents `[blocker]` / `[must-fix]` / `[suggestion]` / `[question]`)
+ * from a stored comment body without modifying backend storage schema.
  */
 export function parseCommentTag(rawBody: string): {
   tag: CommentIntentTag;
@@ -39,7 +55,7 @@ export function parseCommentTag(rawBody: string): {
   if (!match) {
     return { tag: '', text: trimmed };
   }
-  const key = LABEL_TO_KEY[match[1]] ?? '';
+  const key = LABEL_TO_KEY[match[1].toLowerCase()] ?? '';
   return {
     tag: key,
     text: trimmed.slice(match[0].length),

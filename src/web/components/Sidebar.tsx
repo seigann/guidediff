@@ -16,6 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   buildCompactedFileTree,
   collectFolderKeys,
@@ -100,6 +101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSwitchToAllChanges,
   onToggleViewed,
 }) => {
+  const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({});
@@ -361,7 +363,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <span className="vs-tree-right">
           {noteCount > 0 ? (
-            <span className="vs-tree-cmt-count" title={`${noteCount} 条批注`}>
+            <span
+              className="vs-tree-cmt-count"
+              title={t('sidebar.commentCountTitle', { count: noteCount })}
+            >
               {noteCount}
             </span>
           ) : (
@@ -371,7 +376,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             className="vs-tree-open-tab"
-            title="在独立标签中打开（Diff / Current / Original）"
+            title={t('sidebar.openFocusedTabTitle')}
             onClick={(e) => {
               e.stopPropagation();
               onSelectFile(file.id);
@@ -387,10 +392,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             disabled={mutationsDisabled}
             title={
               isViewed
-                ? '已阅（点击取消）'
+                ? t('sidebar.viewedClickUnmark')
                 : isDrifted
-                  ? '导读后有改动（点击标记已阅）'
-                  : '标记已阅'
+                  ? t('sidebar.driftedClickMark')
+                  : t('sidebar.markViewedTitle')
             }
             onClick={(e) => {
               e.stopPropagation();
@@ -487,7 +492,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <span className="vs-tree-right">
             {noteCount > 0 ? (
-              <span className="vs-tree-cmt-count" title={`${noteCount} 条批注`}>
+              <span
+                className="vs-tree-cmt-count"
+                title={t('sidebar.commentCountTitle', { count: noteCount })}
+              >
                 {noteCount}
               </span>
             ) : (
@@ -497,7 +505,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               className={`vs-git-letter-btn ${isViewed ? 'ok' : `status-${file.status}`}`}
               disabled={mutationsDisabled}
-              title={isViewed ? '已阅（点击取消）' : '点击标记已阅'}
+              title={
+                isViewed ? t('sidebar.viewedClickUnmark') : t('sidebar.markViewedTitle')
+              }
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleViewed(file);
@@ -551,14 +561,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside className="vs-sidebar" data-testid="sidebar">
       <div className="vs-sb-top">
-        <div className="vs-scope-tabs" role="group" aria-label="Diff 范围">
+        <div
+          className="vs-scope-tabs"
+          role="group"
+          aria-label={t('sidebar.scopeAriaLabel')}
+        >
           <button
             type="button"
             className={scope === 'branch' ? 'active' : ''}
             onClick={() => onChangeScope('branch')}
             data-testid="scope-branch-btn"
           >
-            对比基线全量
+            {t('sidebar.scopeBranch')}
           </button>
           <button
             type="button"
@@ -566,7 +580,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onChangeScope('uncommitted')}
             data-testid="scope-uncommitted-btn"
           >
-            仅未提交
+            {t('sidebar.scopeUncommitted')}
           </button>
         </div>
 
@@ -575,7 +589,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <input
               type="text"
               className="vs-search-input"
-              placeholder="筛选文件..."
+              placeholder={t('sidebar.filterPlaceholder')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               data-testid="sidebar-search-input"
@@ -585,7 +599,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 className="vs-search-clear"
                 onClick={() => setSearchQuery('')}
-                aria-label="清除搜索"
+                aria-label={t('sidebar.clearSearch')}
               >
                 <X size={11} />
               </button>
@@ -597,7 +611,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               className={`vs-icon-btn vs-sb-more-btn ${listMenuOpen ? 'active' : ''}`}
               onClick={() => setListMenuOpen((v) => !v)}
-              title="列表选项 (List options)"
+              title={t('sidebar.listOptionsTitle')}
+              aria-label={t('sidebar.listOptionsTitle')}
               aria-expanded={listMenuOpen}
               data-testid="list-options-btn"
             >
@@ -617,7 +632,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     setListMenuOpen(false);
                   }}
                 >
-                  <span>隐藏已阅文件</span>
+                  <span>{t('sidebar.hideViewed')}</span>
                   {onlyUnviewed && <Check size={13} className="accent-icon" />}
                 </button>
 
@@ -631,7 +646,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }
                   data-testid="auto-mark-viewed-toggle"
                 >
-                  <span>滚动自动标已阅</span>
+                  <span>{t('sidebar.autoMarkViewed')}</span>
                   {listOptions.autoMarkViewed && (
                     <Check size={13} className="accent-icon" />
                   )}
@@ -645,21 +660,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className="menu-item"
                       onClick={handleCollapseAllFolders}
                     >
-                      <span>折叠全部目录</span>
+                      <span>{t('sidebar.collapseAllFolders')}</span>
                     </button>
                     <button
                       type="button"
                       className="menu-item"
                       onClick={handleExpandAllFolders}
                     >
-                      <span>展开全部目录</span>
+                      <span>{t('sidebar.expandAllFolders')}</span>
                     </button>
                     <div className="popover-divider" />
-                    <div className="menu-section-label">分组方式</div>
+                    <div className="menu-section-label">
+                      {t('sidebar.groupByHeading')}
+                    </div>
                     {(
                       [
-                        ['kind', '按类型 (Code / Tests / Generated)'],
-                        ['tree', '仅目录树'],
+                        ['kind', t('sidebar.groupByKind')],
+                        ['tree', t('sidebar.groupByTree')],
                       ] as Array<[SidebarGroupBy, string]>
                     ).map(([val, label]) => (
                       <button
@@ -686,24 +703,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div
         className="vs-tree"
         role="tree"
-        aria-label={streamMode === 'guide' ? '导读章节大纲' : '变更文件树'}
+        aria-label={
+          streamMode === 'guide'
+            ? t('sidebar.guideOutlineAria')
+            : t('sidebar.fileTreeAria')
+        }
       >
         {streamMode === 'guide' ? (
           !guideOutline ? (
             <div className="guide-sidebar-empty" data-testid="guide-sidebar-empty">
               <BookOpen size={18} className="muted-icon" />
-              <p>当前范围尚无导读</p>
+              <p>{t('sidebar.noGuideTitle')}</p>
               <span>
                 {orcaAvailable
-                  ? '可在右侧一键通知 Orca 会话生成，或先浏览全部变更。'
-                  : '可在右侧复制导读生成提示词粘贴给 Coding Agent，或先浏览全部变更。'}
+                  ? t('sidebar.noGuideOrcaHint')
+                  : t('sidebar.noGuideAgentHint')}
               </span>
               <button
                 type="button"
                 className="btn btn-xs"
                 onClick={onSwitchToAllChanges}
               >
-                切换到全部变更
+                {t('sidebar.switchToAllChanges')}
               </button>
             </div>
           ) : (
@@ -753,7 +774,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <div className="vs-tree-children">
                           {visibleItems.length === 0 ? (
                             <div className="sidebar-empty-hint">
-                              {totalLive === 0 ? '本章文件均已撤回' : '全部已阅'}
+                              {totalLive === 0
+                                ? t('sidebar.chapterEmptyRemoved')
+                                : t('sidebar.allViewedHint')}
                             </div>
                           ) : (
                             visibleItems.map(({ file, drift }) =>
@@ -778,7 +801,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div
                       className={`vs-tree-ch ${activeChapterId === '__unplaced__' ? 'active' : ''} ${hasSearch || expandedTreeChapters.__unplaced__ ? '' : 'closed'}`}
                       onClick={() => onClickGuideChapter('__unplaced__')}
-                      title="其它未归章文件"
+                      title={t('sidebar.unplacedTitle')}
                     >
                       <span
                         className="vs-tree-chev"
@@ -790,7 +813,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <ChevronDown size={12} strokeWidth={1.6} />
                       </span>
                       <FileCog size={12} className="muted-icon" />
-                      <span className="vs-tree-ch-label">其它未归章文件</span>
+                      <span className="vs-tree-ch-label">
+                        {t('sidebar.unplacedTitle')}
+                      </span>
                       <span className="vs-tree-count">
                         {guideOutline.unplacedViewed}/{guideOutline.unplacedLive.length}
                       </span>
@@ -817,7 +842,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div
                       className={`vs-tree-ch ${activeChapterId === '__added__' ? 'active' : ''} ${hasSearch || expandedTreeChapters.__added__ ? '' : 'closed'}`}
                       onClick={() => onClickGuideChapter('__added__')}
-                      title="导读后新增变更"
+                      title={t('sidebar.addedSinceGuideTitle')}
                     >
                       <span
                         className="vs-tree-chev"
@@ -829,7 +854,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <ChevronDown size={12} strokeWidth={1.6} />
                       </span>
                       <Sparkles size={12} className="vs-amber-ico" />
-                      <span className="vs-tree-ch-label">导读后新增变更</span>
+                      <span className="vs-tree-ch-label">
+                        {t('sidebar.addedSinceGuideTitle')}
+                      </span>
                       <span className="vs-tree-count">
                         {guideOutline.addedViewed}/{guideOutline.addedLive.length}
                       </span>
@@ -865,7 +892,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {renderCategorySection(
                   repoTrees[0].repo.id,
                   'code',
-                  'Code',
+                  t('sidebar.categoryCode'),
                   <Code2 size={12} className="muted-icon" />,
                   repoTrees[0].categoryTrees.code.files,
                   repoTrees[0].categoryTrees.code.nodes,
@@ -873,7 +900,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {renderCategorySection(
                   repoTrees[0].repo.id,
                   'test',
-                  'Tests',
+                  t('sidebar.categoryTests'),
                   <FlaskConical size={12} className="muted-icon" />,
                   repoTrees[0].categoryTrees.test.files,
                   repoTrees[0].categoryTrees.test.nodes,
@@ -881,7 +908,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {renderCategorySection(
                   repoTrees[0].repo.id,
                   'generated',
-                  'Generated',
+                  t('sidebar.categoryGenerated'),
                   <FileCog size={12} className="muted-icon" />,
                   repoTrees[0].categoryTrees.generated.files,
                   repoTrees[0].categoryTrees.generated.nodes,
@@ -926,7 +953,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                       {filtered.length === 0 ? (
                         <div className="sidebar-empty-hint">
-                          {searchQuery ? '无匹配文件' : '全部已阅'}
+                          {searchQuery
+                            ? t('sidebar.noMatchingFiles')
+                            : t('sidebar.allViewedHint')}
                         </div>
                       ) : listOptions.groupBy === 'tree' ? (
                         renderTreeNodes(flatTree, 0)
@@ -935,7 +964,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           {renderCategorySection(
                             repo.id,
                             'code',
-                            'Code',
+                            t('sidebar.categoryCode'),
                             <Code2 size={12} className="muted-icon" />,
                             categoryTrees.code.files,
                             categoryTrees.code.nodes,
@@ -943,7 +972,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           {renderCategorySection(
                             repo.id,
                             'test',
-                            'Tests',
+                            t('sidebar.categoryTests'),
                             <FlaskConical size={12} className="muted-icon" />,
                             categoryTrees.test.files,
                             categoryTrees.test.nodes,
@@ -951,7 +980,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           {renderCategorySection(
                             repo.id,
                             'generated',
-                            'Generated',
+                            t('sidebar.categoryGenerated'),
                             <FileCog size={12} className="muted-icon" />,
                             categoryTrees.generated.files,
                             categoryTrees.generated.nodes,
@@ -976,7 +1005,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <ChevronDown size={12} />
                   </span>
                   <span className="vs-tree-ch-label">
-                    无改动仓库 ({zeroRepos.length})
+                    {t('sidebar.unchangedRepos', { count: zeroRepos.length })}
                   </span>
                 </button>
                 {zeroReposOpen &&

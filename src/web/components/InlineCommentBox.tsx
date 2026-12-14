@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Code2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   isCommentUnsent,
   isFileLevelComment,
@@ -37,6 +38,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
   onCopy,
   onHoverRange,
 }) => {
+  const { t } = useTranslation();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTag, setEditTag] = useState<CommentIntentTag>('');
   const [editBody, setEditBody] = useState('');
@@ -67,11 +69,11 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
         const unsent = isCommentUnsent(c);
         const fileScoped = isFileLevelComment(c);
         const lineLabel = fileScoped
-          ? '文件级'
+          ? t('comments.fileLevel')
           : c.startLine === c.endLine
             ? `L${c.startLine}`
             : `L${c.startLine}–L${c.endLine}`;
-        const sideLabel = !fileScoped && c.side === 'old' ? ' · 旧代码' : '';
+        const sideLabel = !fileScoped && c.side === 'old' ? t('comments.oldSideSuffix') : '';
         const isEditing = editingId === c.id;
         const parsed = parseCommentTag(c.body);
         const tagMeta = getCommentTagMeta(parsed.tag);
@@ -90,16 +92,16 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               <div className="vs-composer-top">
                 <span className="vs-composer-loc">{editLoc}</span>
                 <div className="vs-composer-tags">
-                  {COMMENT_TAGS.map((t) => (
+                  {COMMENT_TAGS.map((tagOpt) => (
                     <button
-                      key={t.key}
+                      key={tagOpt.key}
                       type="button"
-                      className={`vs-tag-chip ${editTag === t.key ? `active ${t.cls}` : ''}`}
+                      className={`vs-tag-chip ${editTag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
                       onClick={() =>
-                        setEditTag((prev) => (prev === t.key ? '' : t.key))
+                        setEditTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))
                       }
                     >
-                      {t.label}
+                      {t(tagOpt.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -108,7 +110,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               <textarea
                 value={editBody}
                 onChange={(e) => setEditBody(e.target.value)}
-                placeholder="修改批注内容..."
+                placeholder={t('comments.editPlaceholder')}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault();
@@ -122,14 +124,14 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               />
 
               <div className="vs-composer-foot">
-                <span>支持反引号标出代码标识符</span>
+                <span>{t('comments.backtickHint')}</span>
                 <div className="vs-composer-btns">
                   <button
                     type="button"
                     className="vs-btn-ghost"
                     onClick={() => setEditingId(null)}
                   >
-                    取消
+                    {t('comments.cancel')}
                   </button>
                   <button
                     type="button"
@@ -137,7 +139,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
                     disabled={saving || !editBody.trim()}
                     onClick={() => void submitEdit(c.id)}
                   >
-                    {saving ? '保存中...' : '更新批注'}
+                    {saving ? t('comments.saving') : t('comments.updateComment')}
                   </button>
                 </div>
               </div>
@@ -166,27 +168,31 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
             }}
           >
             <div className="vs-cmt-avatar" aria-hidden="true">
-              我
+              {t('comments.avatar')}
             </div>
             <div className="vs-cmt-main">
               <div className="vs-cmt-head">
                 <span className="vs-cmt-meta">
-                  <span className="vs-cmt-author">审阅批注</span>
+                  <span className="vs-cmt-author">{t('comments.author')}</span>
                   <span className="vs-cmt-loc">
                     {lineLabel}
                     {sideLabel}
                   </span>
                   {tagMeta && (
                     <span className={`vs-cmt-tag ${tagMeta.cls}`}>
-                      {tagMeta.label}
+                      {t(tagMeta.labelKey)}
                     </span>
                   )}
                 </span>
                 <span
                   className={`vs-cmt-state ${!unsent ? 'sent' : ''}`}
-                  title={!unsent && c.sentTo ? `已发送至 ${c.sentTo}` : undefined}
+                  title={
+                    !unsent && c.sentTo
+                      ? t('comments.sentToTitle', { target: c.sentTo })
+                      : undefined
+                  }
                 >
-                  {unsent ? '待发送' : '已发送'}
+                  {unsent ? t('comments.unsent') : t('comments.sent')}
                 </span>
               </div>
 
@@ -198,7 +204,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
                   className="vs-cmt-op-btn"
                   onClick={() => startEdit(c)}
                 >
-                  编辑
+                  {t('comments.edit')}
                 </button>
                 {onCopy && (
                   <button
@@ -206,7 +212,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
                     className="vs-cmt-op-btn"
                     onClick={() => onCopy(c.body)}
                   >
-                    复制
+                    {t('comments.copy')}
                   </button>
                 )}
                 <button
@@ -214,7 +220,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
                   className="vs-cmt-op-btn danger"
                   onClick={() => void onDelete(c.id)}
                 >
-                  删除
+                  {t('comments.delete')}
                 </button>
               </div>
             </div>
@@ -246,15 +252,16 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
   onCancel,
   onSubmit,
 }) => {
+  const { t } = useTranslation();
   const [tag, setTag] = useState<CommentIntentTag>('');
   const [body, setBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const rangeText = isFileLevel
-    ? '文件级批注'
+    ? t('comments.fileLevelComposer')
     : startLine === endLine
-      ? `L${startLine}${side === 'old' ? ' · 旧代码' : ''}`
-      : `L${startLine}–L${endLine}${side === 'old' ? ' · 旧代码' : ''}`;
+      ? `L${startLine}${side === 'old' ? t('comments.oldSideSuffix') : ''}`
+      : `L${startLine}–L${endLine}${side === 'old' ? t('comments.oldSideSuffix') : ''}`;
   const headerLabel = fileName ? `${fileName} · ${rangeText}` : rangeText;
 
   const handleSave = async () => {
@@ -285,22 +292,22 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
       <div className="vs-composer-top">
         <span className="vs-composer-loc">{headerLabel}</span>
         <div className="vs-composer-tags">
-          {COMMENT_TAGS.map((t) => (
+          {COMMENT_TAGS.map((tagOpt) => (
             <button
-              key={t.key}
+              key={tagOpt.key}
               type="button"
-              className={`vs-tag-chip ${tag === t.key ? `active ${t.cls}` : ''}`}
-              onClick={() => setTag((prev) => (prev === t.key ? '' : t.key))}
-              data-testid={`composer-tag-${t.key}`}
+              className={`vs-tag-chip ${tag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
+              onClick={() => setTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))}
+              data-testid={`composer-tag-${tagOpt.key}`}
             >
-              {t.label}
+              {t(tagOpt.labelKey)}
             </button>
           ))}
         </div>
       </div>
 
       <textarea
-        placeholder="写下你的批注或修改建议..."
+        placeholder={t('comments.composerPlaceholder')}
         value={body}
         onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
@@ -318,23 +325,23 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
 
       <div className="vs-composer-foot">
         <div className="vs-composer-foot-left">
-          <span>支持反引号标出代码标识符</span>
+          <span>{t('comments.backtickHint')}</span>
           {!isFileLevel && (
             <button
               type="button"
               className="vs-composer-link-btn"
               onClick={insertSuggestion}
-              title="插入建议修改代码块"
+              title={t('comments.insertSuggestionTitle')}
             >
               <Code2 size={11.5} />
-              <span>+ 建议代码</span>
+              <span>{t('comments.insertSuggestion')}</span>
             </button>
           )}
         </div>
 
         <div className="vs-composer-btns">
           <button type="button" className="vs-btn-ghost" onClick={onCancel}>
-            取消
+            {t('comments.cancel')}
           </button>
           <button
             type="button"
@@ -343,7 +350,7 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
             onClick={() => void handleSave()}
             data-testid="save-comment-btn"
           >
-            {submitting ? '保存中...' : '添加批注'}
+            {submitting ? t('comments.saving') : t('comments.addComment')}
           </button>
         </div>
       </div>

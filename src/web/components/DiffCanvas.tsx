@@ -6,6 +6,7 @@ import {
   ChevronRight,
   GitBranch,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type {
   CommentSide,
   DiffFileSummary,
@@ -89,11 +90,11 @@ interface DiffCanvasProps {
   onActiveFileVisible?: (fileId: string) => void;
 }
 
-const LAZY_REASON_LABEL: Record<string, string> = {
-  generated: '自动生成 / 锁文件（默认按需加载以保持首屏极速）',
-  large: '超大差异文件（>1000 行，按需加载）',
-  binary: '二进制文件',
-};
+const LAZY_REASON_KEY = {
+  generated: 'diffCanvas.lazyGenerated',
+  large: 'diffCanvas.lazyLarge',
+  binary: 'diffCanvas.lazyBinary',
+} as const;
 
 interface ChapterDisplayEntry {
   id: string;
@@ -155,6 +156,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   registerFileRef,
   onActiveFileVisible,
 }) => {
+  const { t } = useTranslation();
   const [loadingDiffId, setLoadingDiffId] = useState<string | null>(null);
   const [loadingSideKey, setLoadingSideKey] = useState<string | null>(null);
   const [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({});
@@ -236,8 +238,8 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
         : unplacedLive;
       list.push({
         id: '__unplaced__',
-        title: '其它未归章文件',
-        scopeHint: '低信噪比 / 锁文件 / 自动生成产物',
+        title: t('diffCanvas.unplacedTitle'),
+        scopeHint: t('diffCanvas.unplacedHint'),
         files: visible,
         totalLive: unplacedLive.length,
       });
@@ -253,15 +255,15 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
         : addedLive;
       list.push({
         id: '__added__',
-        title: '导读后新增变更',
-        scopeHint: '导读生成后新增的变更文件',
+        title: t('diffCanvas.addedTitle'),
+        scopeHint: t('diffCanvas.addedHint'),
         files: visible,
         totalLive: addedLive.length,
       });
     }
 
     return list;
-  }, [guide, allFilesById, onlyUnviewed, topology.mode]);
+  }, [guide, allFilesById, onlyUnviewed, topology.mode, t]);
 
   const resolvedChapterIndex = useMemo(() => {
     if (guideChapters.length === 0) return 0;
@@ -499,11 +501,13 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
       flashLineTarget && flashLineTarget.fileId === file.id ? flashLineTarget : null;
 
     if (viewMode === 'diff' && !file.patchLoaded) {
+      const lazyKey =
+        file.lazyReason && file.lazyReason in LAZY_REASON_KEY
+          ? LAZY_REASON_KEY[file.lazyReason as keyof typeof LAZY_REASON_KEY]
+          : 'diffCanvas.lazyDefault';
       return (
         <div className="diff-placeholder">
-          <span>
-            {LAZY_REASON_LABEL[file.lazyReason || 'generated'] || '按需加载差异'}
-          </span>
+          <span>{t(lazyKey)}</span>
           {!file.isBinary && (
             <button
               type="button"
@@ -519,7 +523,9 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
               }}
               data-testid={`load-lazy-${file.id}`}
             >
-              {loadingDiffId === file.id ? '加载中...' : '加载差异'}
+              {loadingDiffId === file.id
+                ? t('diffCanvas.loading')
+                : t('diffCanvas.loadDiff')}
             </button>
           )}
         </div>
@@ -529,7 +535,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     if (file.isBinary) {
       return (
         <div className="diff-placeholder">
-          <span>二进制文件，不显示文本差异</span>
+          <span>{t('diffCanvas.binaryNoTextDiff')}</span>
         </div>
       );
     }
@@ -615,8 +621,8 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
         ref={canvasContainerRef as React.RefObject<HTMLElement>}
       >
         <div className="empty-state">
-          <h3>当前范围下没有代码改动</h3>
-          <p>可尝试在左侧栏切换「对比基线全量 / 仅未提交」或切换顶部工作区。</p>
+          <h3>{t('diffCanvas.noChangesTitle')}</h3>
+          <p>{t('diffCanvas.noChangesHint')}</p>
         </div>
       </main>
     );
@@ -668,11 +674,11 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                   <BookOpen size={20} className="accent-icon" />
                 </div>
                 <div>
-                  <h2>跨仓分章导读</h2>
+                  <h2>{t('diffCanvas.guideEmptyHeading')}</h2>
                   <p>
-                    由当前掌握任务上下文的{orcaAvailable ? ' Orca 会话' : ' Coding Agent '}
-                    按概念与因果顺序将本次改动拆分为 1–8 章（核心契约 → 跨仓集成与测试 →
-                    低信噪比配置），与全部变更 100% 共用已阅状态与行级批注。
+                    {orcaAvailable
+                      ? t('diffCanvas.guideEmptyDescOrca')
+                      : t('diffCanvas.guideEmptyDescAgent')}
                   </p>
                 </div>
               </div>
@@ -682,8 +688,12 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                   <AlertTriangle size={15} className="vs-callout-ico" />
                   <div className="vs-callout-content">
                     <p>
-                      <span className="vs-callout-lead">扫描不完整</span>
-                      检测到工作区扫描存在不完整项（{scanErrors.join('; ')}），请先修复后再写入导读。
+                      <span className="vs-callout-lead">
+                        {t('diffCanvas.scanIncompleteLead')}
+                      </span>
+                      {t('diffCanvas.scanIncompleteBody', {
+                        errors: scanErrors.join('; '),
+                      })}
                     </p>
                   </div>
                 </div>
@@ -712,8 +722,8 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
       guide.modifiedCount > 0 &&
       guide.addedFiles.length === 0 &&
       guide.removedCount === 0
-        ? `${guide.modifiedCount} 个文件已更新`
-        : `${totalDriftedCount} 处变更待同步`;
+        ? t('diffCanvas.driftModified', { count: guide.modifiedCount })
+        : t('diffCanvas.driftTotal', { count: totalDriftedCount });
 
     const renderChapterBlock = (ch: ChapterDisplayEntry) => (
       <div
@@ -733,8 +743,8 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
           {ch.files.length === 0 ? (
             <div className="vs-chapter-empty">
               {ch.totalLive === 0
-                ? '本章关联的文件在当前对比范围内已无改动。'
-                : '本章文件已全部标为已阅。'}
+                ? t('diffCanvas.chapterEmptyNoChanges')
+                : t('diffCanvas.chapterEmptyAllViewed')}
             </div>
           ) : (
             ch.files.map(({ file, summary, drift }) =>
@@ -771,7 +781,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                 <div
                   className="vs-mode-seg"
                   role="group"
-                  aria-label="导读阅读模式"
+                  aria-label={t('diffCanvas.readingModeAria')}
                   data-testid="guide-reading-mode-switch"
                 >
                   <button
@@ -780,7 +790,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                     onClick={() => onChangeGuideReadingMode('chapter')}
                     data-testid="reading-mode-chapter"
                   >
-                    按章聚焦
+                    {t('diffCanvas.modeChapter')}
                   </button>
                   <button
                     type="button"
@@ -788,7 +798,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                     onClick={() => onChangeGuideReadingMode('stream')}
                     data-testid="reading-mode-stream"
                   >
-                    全量流
+                    {t('diffCanvas.modeStream')}
                   </button>
                 </div>
 
@@ -797,10 +807,13 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                     type="button"
                     className="vs-drift-link"
                     onClick={() => setStalePanelOpen((v) => !v)}
-                    title="导读生成后工作区有新改动，点击同步或更新导读"
+                    title={t('diffCanvas.driftTooltip')}
                     data-testid="toggle-stale-request-btn"
                   >
-                    ● {driftLabel} · {stalePanelOpen ? '收起' : '同步导读'}
+                    ● {driftLabel} ·{' '}
+                    {stalePanelOpen
+                      ? t('diffCanvas.collapseSync')
+                      : t('diffCanvas.syncGuide')}
                   </button>
                 )}
               </div>
@@ -854,7 +867,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                       onClick={() => onSelectChapter(prevChapter.id)}
                       data-testid="pager-prev-btn"
                     >
-                      <span className="vs-pager-meta">← 上一章</span>
+                      <span className="vs-pager-meta">{t('diffCanvas.prevChapter')}</span>
                       <span>{prevChapter.title}</span>
                     </button>
                   ) : (
@@ -868,7 +881,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                       data-testid="pager-next-btn"
                     >
                       <span>{nextChapter.title}</span>
-                      <span className="vs-pager-meta">下一章 →</span>
+                      <span className="vs-pager-meta">{t('diffCanvas.nextChapter')}</span>
                     </button>
                   )}
                 </div>
@@ -928,17 +941,27 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                       {repo.baseRef ? ` ← ${repo.baseRef}` : ''}
                     </span>
                     {repo.mergedIntoBase && (
-                      <span className="chip-success">已合入远端基线</span>
+                      <span className="chip-success">
+                        {t('diffCanvas.mergedIntoBase')}
+                      </span>
                     )}
                     {repo.committedCount > 0 && (
-                      <span className="chip-subtle">{repo.committedCount} commits</span>
+                      <span className="chip-subtle">
+                        {t('diffCanvas.commitsCount', { count: repo.committedCount })}
+                      </span>
                     )}
                     {repo.uncommittedCount > 0 && (
-                      <span className="chip-amber">{repo.uncommittedCount} 未提交</span>
+                      <span className="chip-amber">
+                        {t('diffCanvas.uncommittedCount', {
+                          count: repo.uncommittedCount,
+                        })}
+                      </span>
                     )}
                   </div>
                   <div className="vs-repo-banner-right">
-                    <span>{repo.totalChangedFiles} 文件</span>
+                    <span>
+                      {t('diffCanvas.filesCount', { count: repo.totalChangedFiles })}
+                    </span>
                     <span className="vs-add-txt">+{repo.additions}</span>
                     <span className="vs-del-txt">−{repo.deletions}</span>
                   </div>

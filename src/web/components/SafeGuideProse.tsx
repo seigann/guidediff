@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const MAX_RENDER_CHARS = 4000;
 
@@ -138,6 +139,7 @@ interface SafeGuideProseProps {
  * Supports ONLY <p>, <ul>/<li>, <strong>, <code>, <pre><code>, and warm editorial callouts.
  */
 export const SafeGuideProse: React.FC<SafeGuideProseProps> = ({ content }) => {
+  const { t } = useTranslation();
   const blocks = React.useMemo(() => parseRestrictedProse(content), [content]);
 
   return (
@@ -163,10 +165,13 @@ export const SafeGuideProse: React.FC<SafeGuideProseProps> = ({ content }) => {
           );
         }
 
-        const defaultLead = block.tone === 'warning' ? '注意核对' : '重点核对';
+        const defaultLead =
+          block.tone === 'warning'
+            ? t('prose.calloutWarning')
+            : t('prose.calloutImportant');
         const firstLine = block.lines[0] ?? '';
         const explicitLeadMatch = firstLine.match(
-          /^(重点核对|重点关注|注意核对|注意事项|特别注意|注意|提示)\s*[：:]?\s*(.*)$/,
+          /^(重点核对|重点关注|注意核对|注意事项|特别注意|注意|提示|Review Focus|Important|Warning|Caution|Watch Out|Note)\s*[：:]\s*(.*)$/i,
         );
         const leadLabel = explicitLeadMatch ? explicitLeadMatch[1] : defaultLead;
         const normalizedLines =

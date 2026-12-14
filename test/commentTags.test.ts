@@ -31,6 +31,33 @@ describe('commentTags & chapter title cleanup helpers', () => {
     expect(encodeCommentTag('', encoded)).toBe('需要先 clearSelection 再回调');
   });
 
+  it('parses English intent tag equivalents case-insensitively and exposes i18n label keys', () => {
+    expect(parseCommentTag('[blocker] Guard null dereference')).toEqual({
+      tag: 'must',
+      text: 'Guard null dereference',
+    });
+    expect(parseCommentTag('[must-fix] Avoid mutating input array')).toEqual({
+      tag: 'must',
+      text: 'Avoid mutating input array',
+    });
+    expect(parseCommentTag('[Suggestion] Track TTL expiry separately')).toEqual({
+      tag: 'sug',
+      text: 'Track TTL expiry separately',
+    });
+    expect(parseCommentTag('[question] Should stale reads increment hits?')).toEqual({
+      tag: 'ask',
+      text: 'Should stale reads increment hits?',
+    });
+    expect(getCommentTagMeta('must')?.labelKey).toBe('comments.tags.must');
+    expect(getCommentTagMeta('sug')?.labelKey).toBe('comments.tags.sug');
+    expect(getCommentTagMeta('ask')?.labelKey).toBe('comments.tags.ask');
+
+    // Re-encoding English-prefixed comment does not stack prefixes
+    expect(encodeCommentTag('sug', '[question] Should stale reads increment hits?')).toBe(
+      '[建议] Should stale reads increment hits?',
+    );
+  });
+
   it('strips redundant leading chapter numbers cleanly', () => {
     expect(cleanChapterTitle('1. 对外契约与受控高亮收口')).toBe('对外契约与受控高亮收口');
     expect(cleanChapterTitle('01 对外契约与受控高亮收口')).toBe('对外契约与受控高亮收口');

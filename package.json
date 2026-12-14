@@ -22,9 +22,11 @@
   },
   "dependencies": {
     "@pierre/diffs": "^1.7.3",
+    "i18next": "^27.2.12",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "react-i18next": "^18.0.3",
     "shiki": "^3.4.0"
   },
   "devDependencies": {

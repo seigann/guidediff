@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { DiffFileSummary } from '../../shared/types.js';
 
 interface DiffMinimapProps {
@@ -18,6 +19,7 @@ export const DiffMinimap: React.FC<DiffMinimapProps> = ({
   onJumpToFile,
   onScrub,
 }) => {
+  const { t } = useTranslation();
   const segments = useMemo(() => {
     const weights = files.map((f) => Math.max(4, f.additions + f.deletions));
     const total = weights.reduce((s, w) => s + w, 0) || 1;
@@ -58,7 +60,7 @@ export const DiffMinimap: React.FC<DiffMinimapProps> = ({
     <div
       className="diff-minimap"
       role="slider"
-      aria-label="Diff overview"
+      aria-label={t('minimap.ariaLabel')}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(scrollFraction * 100)}
