@@ -1,0 +1,95 @@
+import { z } from 'zod';
+import type { DiffScope } from '../shared/types.js';
+import { HttpError } from './http/security.js';
+
+const nonEmptyTrimmedString = (field: string) =>
+  z.string({ error: `Missing required field: ${field}` }).refine((val) => val.trim().length > 0, {
+    message: `Missing required field: ${field}`,
+  });
+
+export const diffScopeSchema = z.enum(['branch', 'uncommitted']);
+export const commentSideSchema = z.enum(['old', 'new']);
+export const botChatModeSchema = z.enum(['home', 'new']);
+
+export const viewedSchema = z.object({
+  ws: nonEmptyTrimmedString('ws'),
+  scope: z.string().optional(),
+  repoId: nonEmptyTrimmedString('repoId'),
+  filePath: nonEmptyTrimmedString('filePath'),
+  fingerprint: nonEmptyTrimmedString('fingerprint'),
+  viewed: z.boolean().optional().default(false),
+});
+
+export const createCommentSchema = z.object({
+  ws: nonEmptyTrimmedString('ws'),
+  scope: z.string().optional(),
+  repoId: nonEmptyTrimmedString('repoId'),
+  repoName: z.string().optional(),
+  filePath: nonEmptyTrimmedString('filePath'),
+  prefixedPath: z.string().optional(),
+  side: z.string().optional(),
+  startLine: z.number().int().min(0),
+  endLine: z.number().int().min(0),
+  codeSnippet: z.string().optional(),
+  body: nonEmptyTrimmedString('body'),
+});
+
+export const updateCommentSchema = z.object({
+  ws: nonEmptyTrimmedString('ws'),
+  body: nonEmptyTrimmedString('body'),
+});
+
+const deliverSessionTargetSchema = z.object({
+  type: z.literal('session'),
+  orcaSessionId: nonEmptyTrimmedString('target.orcaSessionId'),
+  kind: z.enum(['chat', 'terminal']).optional(),
+  label: z.string().optional(),
+});
+
+const deliverBotTargetSchema = z.object({
+  type: z.literal('bot'),
+  botName: nonEmptyTrimmedString('target.botName'),
+  chatMode: botChatModeSchema.optional(),
+  label: z.string().optional(),
+});
+
+export const deliverTargetSchema = z.discriminatedUnion('type', [
+  deliverSessionTargetSchema,
+  deliverBotTargetSchema,
+]);
+
+export const deliverRequestSchema = z.object({
+  ws: nonEmptyTrimmedString('ws'),
+  scope: diffScopeSchema.optional(),
+  target: deliverTargetSchema,
+  commentIds: z.array(z.string()).optional(),
+  headerNote: z.string().optional(),
+  subject: z.string().optional(),
+});
+
+export const guideRequestSchema = z.object({
+  workspace: nonEmptyTrimmedString('workspace'),
+  scope: diffScopeSchema,
+  targetType: z.enum(['session', 'bot']),
+  targetId: nonEmptyTrimmedString('targetId'),
+  chatMode: botChatModeSchema.optional(),
+});
+
+export function parseScope(raw: string | null | undefined): DiffScope {
+  return raw === 'uncommitted' ? 'uncommitted' : 'branch';
+}
+
+export function formatZodError(err: z.ZodError): string {
+  const first = err.issues[0];
+  if (!first) return 'Invalid request payload';
+  const pathStr = first.path.length > 0 ? `${first.path.join('.')}: ` : '';
+  return `${pathStr}${first.message}`;
+}
+
+export function parseRequestBody<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const result = schema.safeParse(raw);
+  if (!result.success) {
+    throw new HttpError(400, formatZodError(result.error));
+  }
+  return result.data;
+}

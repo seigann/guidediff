@@ -41,14 +41,10 @@ const MAX_FILE_CONTENT_BYTES = 2 * 1024 * 1024;
 const MAX_FILE_CONTENT_LINES = 20000;
 
 async function runGit(repoPath: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync(
-    'git',
-    ['--no-optional-locks', '-C', repoPath, ...args],
-    {
-      maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-    },
-  );
+  const { stdout } = await execFileAsync('git', ['--no-optional-locks', '-C', repoPath, ...args], {
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+  });
   return stdout;
 }
 
@@ -224,7 +220,9 @@ function mapGitStatusCode(code: string): FileChangeStatus {
   }
 }
 
-function parseNameStatusZ(raw: string): Map<string, { status: FileChangeStatus; oldPath?: string }> {
+function parseNameStatusZ(
+  raw: string,
+): Map<string, { status: FileChangeStatus; oldPath?: string }> {
   const map = new Map<string, { status: FileChangeStatus; oldPath?: string }>();
   if (!raw) return map;
   const tokens = raw.split('\0');
@@ -334,10 +332,7 @@ function isBinaryBuffer(buf: Buffer): boolean {
 function assertSafeRepoPath(repoPath: string, relPath: string): string {
   const resolvedRepo = path.resolve(repoPath);
   const resolvedTarget = path.resolve(resolvedRepo, relPath);
-  if (
-    resolvedTarget !== resolvedRepo &&
-    !resolvedTarget.startsWith(resolvedRepo + path.sep)
-  ) {
+  if (resolvedTarget !== resolvedRepo && !resolvedTarget.startsWith(resolvedRepo + path.sep)) {
     throw new Error(`Invalid path outside repository: ${relPath}`);
   }
   return resolvedTarget;
@@ -426,9 +421,7 @@ export async function getRepoDiffSummary(params: {
     ]);
 
     const currentBranch = (branchOut || member.branch || 'HEAD').trim();
-    const uncommittedEntries = (porcelainOut || '')
-      .split('\0')
-      .filter((entry) => entry.length > 0);
+    const uncommittedEntries = (porcelainOut || '').split('\0').filter((entry) => entry.length > 0);
     // Note: in porcelain -z, renamed entries emit an extra NUL-separated source path
     let uncommittedCount = 0;
     for (let i = 0; i < uncommittedEntries.length; i += 1) {
@@ -451,7 +444,11 @@ export async function getRepoDiffSummary(params: {
     const trackedStats = parseNumstatZ(numstatRaw, statusMap);
 
     const eagerPaths: string[] = [];
-    const lazyFiles: Array<{ stat: GitFileStat; category: FileCategory; lazyReason: 'generated' | 'large' | 'binary' }> = [];
+    const lazyFiles: Array<{
+      stat: GitFileStat;
+      category: FileCategory;
+      lazyReason: 'generated' | 'large' | 'binary';
+    }> = [];
     const eagerMetaMap = new Map<string, { stat: GitFileStat; category: FileCategory }>();
 
     for (const stat of trackedStats) {
@@ -506,10 +503,7 @@ export async function getRepoDiffSummary(params: {
       const rawPatch = parsed?.rawPatch ?? `${meta.stat.status}:${p}`;
       const fingerprint = sha256Hex(rawPatch);
       const viewedKey = makeViewedKey(scope, member.id, p);
-      const { viewedStatus, viewedAt } = computeViewedStatus(
-        viewedMap[viewedKey],
-        fingerprint,
-      );
+      const { viewedStatus, viewedAt } = computeViewedStatus(viewedMap[viewedKey], fingerprint);
       const prefixedPath = isMultiRepo ? `${member.displayName}/${p}` : p;
 
       files.push({
@@ -537,9 +531,7 @@ export async function getRepoDiffSummary(params: {
     const lazyResults = await Promise.all(
       lazyFiles.map(async ({ stat, category, lazyReason }) => {
         const pathspecs =
-          stat.oldPath && stat.oldPath !== stat.path
-            ? [stat.oldPath, stat.path]
-            : [stat.path];
+          stat.oldPath && stat.oldPath !== stat.path ? [stat.oldPath, stat.path] : [stat.path];
         let fingerprint: string;
         try {
           fingerprint = await hashGitCommandStdout(repoPath, [
@@ -559,10 +551,7 @@ export async function getRepoDiffSummary(params: {
           );
         }
         const viewedKey = makeViewedKey(scope, member.id, stat.path);
-        const { viewedStatus, viewedAt } = computeViewedStatus(
-          viewedMap[viewedKey],
-          fingerprint,
-        );
+        const { viewedStatus, viewedAt } = computeViewedStatus(viewedMap[viewedKey], fingerprint);
         const prefixedPath = isMultiRepo ? `${member.displayName}/${stat.path}` : stat.path;
 
         return {
@@ -589,11 +578,11 @@ export async function getRepoDiffSummary(params: {
 
     // 3. Process untracked files (read-only; preserve exact paths without .trim())
     const filesIndexByPath = new Map<string, number>();
-    files.forEach((f, idx) => filesIndexByPath.set(f.path, idx));
+    for (let idx = 0; idx < files.length; idx += 1) {
+      filesIndexByPath.set(files[idx].path, idx);
+    }
 
-    const untrackedPaths = (untrackedOut || '')
-      .split('\0')
-      .filter((s) => s.length > 0);
+    const untrackedPaths = (untrackedOut || '').split('\0').filter((s) => s.length > 0);
 
     for (const relPath of untrackedPaths) {
       try {
@@ -615,10 +604,7 @@ export async function getRepoDiffSummary(params: {
           : rawByteFingerprint;
 
         const viewedKey = makeViewedKey(scope, member.id, relPath);
-        const { viewedStatus, viewedAt } = computeViewedStatus(
-          viewedMap[viewedKey],
-          fingerprint,
-        );
+        const { viewedStatus, viewedAt } = computeViewedStatus(viewedMap[viewedKey], fingerprint);
 
         let entry: DiffFileSummary;
         if (binary) {
@@ -760,8 +746,7 @@ export async function getSingleFileDiff(params: {
   const currentBranch = (branchOut || member.branch || 'HEAD').trim();
   const { diffTarget } = await getDiffTargetForScope(repoPath, scope, currentBranch);
 
-  const pathspecs =
-    oldPath && oldPath !== filePath ? [oldPath, filePath] : [filePath];
+  const pathspecs = oldPath && oldPath !== filePath ? [oldPath, filePath] : [filePath];
 
   // Check if file is tracked or has git diff
   const diffText = await runGit(repoPath, [
@@ -776,8 +761,7 @@ export async function getSingleFileDiff(params: {
   if (diffText.trim()) {
     const parsed = parseUnifiedDiff(diffText);
     const matched =
-      parsed.find((p) => p.newPath === filePath || p.oldPath === filePath) ??
-      parsed[0];
+      parsed.find((p) => p.newPath === filePath || p.oldPath === filePath) ?? parsed[0];
     return {
       fileId: `${member.id}:${filePath}`,
       repoId: member.id,

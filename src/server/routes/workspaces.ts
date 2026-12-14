@@ -1,0 +1,192 @@
+import type http from 'node:http';
+import path from 'node:path';
+import {
+  APP_VERSION,
+  type CommentSide,
+  type WorkspaceListItem,
+  type WorkspaceReviewResponse,
+} from '../../shared/types.js';
+import { getFileContent, getRepoDiffSummary, getSingleFileDiff } from '../gitDiff.js';
+import { collectWorkspaceScanErrors, reconcileGuide } from '../guide.js';
+import { LOOPBACK_HOST, sendError, sendJson } from '../http/security.js';
+import { parseScope } from '../schemas.js';
+import { detectWorkspaceTopology } from '../workspace.js';
+import type { ReviewRouteContext } from './context.js';
+
+export async function handleWorkspaceRoutes(
+  _req: http.IncomingMessage,
+  res: http.ServerResponse,
+  url: URL,
+  method: string,
+  ctx: ReviewRouteContext,
+): Promise<boolean> {
+  const { pathname } = url;
+
+  if (pathname === '/api/health' && method === 'GET') {
+    sendJson(res, 200, {
+      ok: true,
+      version: APP_VERSION,
+      host: LOOPBACK_HOST,
+      defaultWorkspace: ctx.defaultWorkspace ?? null,
+      orcaAvailable: ctx.checkOrcaAvailable(),
+      cliBin: ctx.getCliBin(),
+    });
+    return true;
+  }
+
+  if (pathname === '/api/workspaces' && method === 'GET') {
+    const [orcaList, recentList] = await Promise.all([
+      ctx.checkOrcaAvailable() ? ctx.getWorktrees() : Promise.resolve([]),
+      ctx.stateStore.listRecentWorkspaces(),
+    ]);
+    const merged = new Map<string, WorkspaceListItem>();
+    for (const item of orcaList) {
+      merged.set(path.resolve(item.path), item);
+    }
+    for (const item of recentList) {
+      const key = path.resolve(item.path);
+      if (!merged.has(key)) {
+        merged.set(key, item);
+      }
+    }
+    const workspaces = Array.from(merged.values()).sort(
+      (a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0),
+    );
+    sendJson(res, 200, {
+      workspaces,
+      defaultWorkspace: ctx.defaultWorkspace ?? workspaces[0]?.path ?? null,
+    });
+    return true;
+  }
+
+  if (pathname === '/api/review' && method === 'GET') {
+    const wsParam = url.searchParams.get('ws') || ctx.defaultWorkspace;
+    if (!wsParam) {
+      sendError(res, 400, 'Missing required query parameter: ws');
+      return true;
+    }
+    const scope = parseScope(url.searchParams.get('scope'));
+    const topology = await detectWorkspaceTopology(wsParam);
+    await ctx.stateStore.recordRecentWorkspace(topology.rootPath, topology.displayName);
+
+    const [wsState, storedGuide] = await Promise.all([
+      ctx.stateStore.getWorkspaceState(topology.rootPath),
+      ctx.stateStore.getGuide(topology.rootPath, scope),
+    ]);
+    const isMultiRepo = topology.mode === 'multi-repo';
+
+    const repos = await Promise.all(
+      topology.members.map((member) =>
+        getRepoDiffSummary({
+          member,
+          isMultiRepo,
+          scope,
+          viewedMap: wsState.viewed,
+        }),
+      ),
+    );
+
+    repos.sort((a, b) => {
+      const aHas = a.totalChangedFiles > 0 ? 0 : 1;
+      const bHas = b.totalChangedFiles > 0 ? 0 : 1;
+      if (aHas !== bHas) return aHas - bHas;
+      return 0;
+    });
+
+    let totalFiles = 0;
+    let viewedFiles = 0;
+    let changedSinceViewedFiles = 0;
+    let totalAdditions = 0;
+    let totalDeletions = 0;
+    let activeRepoCount = 0;
+    let zeroChangeRepoCount = 0;
+
+    for (const repo of repos) {
+      if (repo.totalChangedFiles > 0) activeRepoCount += 1;
+      else zeroChangeRepoCount += 1;
+      totalAdditions += repo.additions;
+      totalDeletions += repo.deletions;
+      for (const f of repo.files) {
+        totalFiles += 1;
+        if (f.viewedStatus === 'viewed') viewedFiles += 1;
+        if (f.viewedStatus === 'changed-since-viewed') {
+          changedSinceViewedFiles += 1;
+        }
+      }
+    }
+
+    const allLiveFiles = repos.flatMap((r) => r.files);
+    const scanErrors = collectWorkspaceScanErrors(topology, repos);
+    const guide = reconcileGuide(storedGuide, allLiveFiles, scanErrors);
+
+    const response: WorkspaceReviewResponse = {
+      workspaceRoot: topology.rootPath,
+      workspace: topology,
+      scope,
+      generatedAt: new Date().toISOString(),
+      orcaAvailable: ctx.checkOrcaAvailable(),
+      cliBin: ctx.getCliBin(),
+      repos,
+      comments: wsState.comments,
+      summary: {
+        totalFiles,
+        viewedFiles,
+        changedSinceViewedFiles,
+        totalAdditions,
+        totalDeletions,
+        activeRepoCount,
+        zeroChangeRepoCount,
+      },
+      guide,
+      ...(scanErrors.length > 0 ? { scanIncomplete: true, scanErrors } : {}),
+    };
+
+    sendJson(res, 200, response);
+    return true;
+  }
+
+  if (pathname === '/api/file-diff' && method === 'GET') {
+    const wsParam = url.searchParams.get('ws') || ctx.defaultWorkspace;
+    const repoId = url.searchParams.get('repo');
+    const filePath = url.searchParams.get('path');
+    const oldPath = url.searchParams.get('oldPath') || undefined;
+    const scope = parseScope(url.searchParams.get('scope'));
+    if (!wsParam || !repoId || !filePath) {
+      sendError(res, 400, 'Missing required params: ws, repo, path');
+      return true;
+    }
+    const topology = await detectWorkspaceTopology(wsParam);
+    const member = topology.members.find((m) => m.id === repoId);
+    if (!member) {
+      sendError(res, 404, `Repo not found in workspace: ${repoId}`);
+      return true;
+    }
+    const diff = await getSingleFileDiff({ member, scope, filePath, oldPath });
+    sendJson(res, 200, diff);
+    return true;
+  }
+
+  if (pathname === '/api/file-content' && method === 'GET') {
+    const wsParam = url.searchParams.get('ws') || ctx.defaultWorkspace;
+    const repoId = url.searchParams.get('repo');
+    const filePath = url.searchParams.get('path');
+    const oldPath = url.searchParams.get('oldPath') || undefined;
+    const scope = parseScope(url.searchParams.get('scope'));
+    const side: CommentSide = url.searchParams.get('side') === 'old' ? 'old' : 'new';
+    if (!wsParam || !repoId || !filePath) {
+      sendError(res, 400, 'Missing required params: ws, repo, path');
+      return true;
+    }
+    const topology = await detectWorkspaceTopology(wsParam);
+    const member = topology.members.find((m) => m.id === repoId);
+    if (!member) {
+      sendError(res, 404, `Repo not found in workspace: ${repoId}`);
+      return true;
+    }
+    const content = await getFileContent({ member, scope, filePath, side, oldPath });
+    sendJson(res, 200, content);
+    return true;
+  }
+
+  return false;
+}

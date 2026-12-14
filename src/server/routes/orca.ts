@@ -1,0 +1,237 @@
+import type http from 'node:http';
+import { formatReviewNotes, getUnsentComments } from '../../shared/commentFormat.js';
+import {
+  buildGuideRequestInstruction,
+  buildGuideSyncFooter,
+  stripSessionPrefix,
+} from '../../shared/guideFormat.js';
+import type {
+  DeliverResponse,
+  DeliveryTargetRequest,
+  DiffScope,
+  GuideRequestResponse,
+  OrcaTargetsResponse,
+} from '../../shared/types.js';
+import {
+  HttpError,
+  readJsonBody,
+  sendError,
+  sendJson,
+  validateStrictSameOriginHeaders,
+} from '../http/security.js';
+import { deliverRequestSchema, guideRequestSchema, parseRequestBody } from '../schemas.js';
+import { detectWorkspaceTopology } from '../workspace.js';
+import type { ReviewRouteContext } from './context.js';
+
+function resolveAuthoritativeTarget(params: {
+  targets: OrcaTargetsResponse;
+  targetType: 'session' | 'bot';
+  targetId: string;
+  chatMode?: 'home' | 'new';
+}): DeliveryTargetRequest {
+  const { targets, targetType, targetId, chatMode } = params;
+  if (!targets.orcaAvailable) {
+    throw new HttpError(503, targets.error || 'Local Orca runtime is unavailable');
+  }
+
+  if (targetType === 'session') {
+    const requestedId = stripSessionPrefix(targetId.trim());
+    const session = targets.sessions.find(
+      (s) => stripSessionPrefix(s.orcaSessionId) === requestedId,
+    );
+    if (!session) {
+      throw new HttpError(404, `Selected Orca session not found or no longer active: ${targetId}`);
+    }
+    return {
+      type: 'session',
+      orcaSessionId: session.orcaSessionId,
+      kind: session.kind,
+      label: `${session.agent} · ${session.title}`,
+    };
+  }
+
+  const requestedBot = targetId.trim();
+  const bot = targets.bots.find((b) => b.id === requestedBot || b.name === requestedBot);
+  if (!bot) {
+    throw new HttpError(404, `Selected Orca bot not found: ${requestedBot}`);
+  }
+  if (bot.paused) {
+    throw new HttpError(409, `Selected Orca bot "${bot.name}" is paused`);
+  }
+  const resolvedMode = chatMode ?? 'home';
+  return {
+    type: 'bot',
+    botName: bot.name,
+    chatMode: resolvedMode,
+    label: resolvedMode === 'new' ? `bot:${bot.name} (新建专题会话)` : `bot:${bot.name} (主会话)`,
+  };
+}
+
+export async function handleOrcaRoutes(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  url: URL,
+  method: string,
+  ctx: ReviewRouteContext,
+): Promise<boolean> {
+  const { pathname } = url;
+
+  if (pathname === '/api/orca/targets' && method === 'GET') {
+    if (!ctx.checkOrcaAvailable() && !ctx.hasCustomTargetsFn) {
+      sendJson(res, 200, {
+        orcaAvailable: false,
+        sessions: [],
+        bots: [],
+      } satisfies OrcaTargetsResponse);
+      return true;
+    }
+    const wsParam = url.searchParams.get('ws') || ctx.defaultWorkspace || process.cwd();
+    const topology = await detectWorkspaceTopology(wsParam).catch(() => undefined);
+    const canonicalWs = topology?.rootPath ?? wsParam;
+    const targets = await ctx.getTargets(canonicalWs, topology);
+    sendJson(res, 200, targets);
+    return true;
+  }
+
+  if (pathname === '/api/guide/request' && method === 'POST') {
+    const strictCheck = validateStrictSameOriginHeaders(req.headers, ctx.getActualPort());
+    if (!strictCheck.allowed) {
+      sendError(res, 403, strictCheck.reason || 'Forbidden');
+      return true;
+    }
+
+    const raw = await readJsonBody(req, {
+      requireJsonContentType: true,
+      maxBytes: 64 * 1024,
+      allowEmpty: false,
+    });
+    const body = parseRequestBody(guideRequestSchema, raw);
+
+    const topology = await detectWorkspaceTopology(body.workspace);
+    const targets = await ctx.getTargets(topology.rootPath, topology);
+    const resolvedTarget = resolveAuthoritativeTarget({
+      targets,
+      targetType: body.targetType,
+      targetId: body.targetId,
+      chatMode: body.targetType === 'bot' ? body.chatMode : undefined,
+    });
+
+    const instruction = buildGuideRequestInstruction(
+      topology.rootPath,
+      body.scope,
+      ctx.getCliBin(),
+    );
+    const subject = `Review Guide Request (${topology.displayName}, ${body.scope})`;
+    const delivery = await ctx.deliver({
+      target: resolvedTarget,
+      message: instruction,
+      subject,
+    });
+
+    if (!delivery.ok) {
+      sendError(res, 502, delivery.error || 'Failed to deliver guide request to Orca target');
+      return true;
+    }
+
+    const response: GuideRequestResponse = {
+      ok: true,
+      targetLabel: resolvedTarget.label,
+      workspaceRoot: topology.rootPath,
+      scope: body.scope,
+      receipt: delivery.receipt,
+    };
+    sendJson(res, 200, response);
+    return true;
+  }
+
+  if (pathname === '/api/deliver' && method === 'POST') {
+    const strictCheck = validateStrictSameOriginHeaders(req.headers, ctx.getActualPort());
+    if (!strictCheck.allowed) {
+      sendError(res, 403, strictCheck.reason || 'Forbidden');
+      return true;
+    }
+
+    const raw = await readJsonBody(req, {
+      requireJsonContentType: true,
+      allowEmpty: false,
+    });
+    const body = parseRequestBody(deliverRequestSchema, raw);
+
+    const targetType = body.target.type;
+    const targetId =
+      body.target.type === 'session' ? body.target.orcaSessionId : body.target.botName;
+    const botChatMode = body.target.type === 'bot' ? body.target.chatMode : undefined;
+
+    const topology = await detectWorkspaceTopology(body.ws);
+    const wsState = await ctx.stateStore.getWorkspaceState(topology.rootPath);
+    const requestedIds = new Set(body.commentIds ?? []);
+    const candidates =
+      requestedIds.size > 0
+        ? wsState.comments.filter((c) => requestedIds.has(c.id))
+        : getUnsentComments(wsState.comments);
+
+    if (candidates.length === 0) {
+      sendError(res, 400, 'No unsent comments selected for delivery');
+      return true;
+    }
+
+    const candidateScopes = new Set(candidates.map((c) => c.scope));
+    const resolvedScope: DiffScope =
+      body.scope ?? (candidateScopes.size === 1 ? candidates[0].scope : 'branch');
+
+    const [targets, existingGuide] = await Promise.all([
+      ctx.getTargets(topology.rootPath, topology),
+      ctx.stateStore.getGuide(topology.rootPath, resolvedScope),
+    ]);
+
+    const resolvedTarget = resolveAuthoritativeTarget({
+      targets,
+      targetType,
+      targetId,
+      chatMode: botChatMode,
+    });
+
+    const formattedMessage = formatReviewNotes(candidates, {
+      isMultiRepo: topology.mode === 'multi-repo',
+      workspaceName: topology.displayName,
+      headerNote: body.headerNote,
+      footerNote: existingGuide
+        ? buildGuideSyncFooter(topology.rootPath, resolvedScope, ctx.getCliBin())
+        : undefined,
+    });
+
+    const subject =
+      body.subject?.trim() ||
+      `Code Review Notes (${topology.displayName}, ${candidates.length} notes)`;
+
+    const delivery = await ctx.deliver({
+      target: resolvedTarget,
+      message: formattedMessage,
+      subject,
+    });
+
+    if (!delivery.ok) {
+      sendError(res, 502, delivery.error || 'Failed to deliver notes to Orca target');
+      return true;
+    }
+
+    const updatedComments = await ctx.stateStore.markCommentsSent({
+      workspacePath: topology.rootPath,
+      commentIds: candidates.map((c) => c.id),
+      sentTo: resolvedTarget.label,
+    });
+
+    const response: DeliverResponse = {
+      ok: true,
+      deliveredCount: candidates.length,
+      targetLabel: resolvedTarget.label,
+      formattedMessage,
+      comments: updatedComments,
+      receipt: delivery.receipt,
+    };
+    sendJson(res, 200, response);
+    return true;
+  }
+
+  return false;
+}
