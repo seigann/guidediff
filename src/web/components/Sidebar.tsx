@@ -6,15 +6,13 @@ import {
   ChevronRight,
   Code2,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileCog,
+  FileText,
   FlaskConical,
   Folder,
   FolderOpen,
   GitBranch,
   MoreHorizontal,
-  Search,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -37,32 +35,33 @@ import type {
   ReviewComment,
   SidebarGroupBy,
   StreamMode,
-  WorkspaceReviewSummary,
   WorkspaceTopology,
 } from '../../shared/types.js';
-import type { SidebarListOptions } from '../preferences.js';
+import { cleanChapterTitle } from '../commentTags.js';
+import type { GuideReadingMode, SidebarListOptions } from '../preferences.js';
 
 interface SidebarProps {
   topology: WorkspaceTopology;
   repos: RepoDiffSummary[];
   comments: ReviewComment[];
-  summary?: WorkspaceReviewSummary;
   scope: DiffScope;
   streamMode: StreamMode;
   guide: ReconciledReviewGuide | null;
+  guideReadingMode: GuideReadingMode;
+  activeChapterId: string | null;
   orcaAvailable?: boolean;
   activeFileId: string | null;
   onlyUnviewed: boolean;
   mutationsDisabled?: boolean;
   listOptions: SidebarListOptions;
-  collapsedChapters: Record<string, boolean>;
+  expandedTreeChapters: Record<string, boolean>;
   onChangeScope: (scope: DiffScope) => void;
   onToggleOnlyUnviewed: () => void;
   onUpdateListOptions: (patch: Partial<SidebarListOptions>) => void;
   onSelectFile: (fileId: string) => void;
-  onSelectFileInGuide: (fileId: string) => void;
-  onToggleChapterCollapse: (chapterId: string) => void;
-  onJumpToChapter: (chapterId: string) => void;
+  onSelectFileInGuide: (fileId: string, chapterId?: string) => void;
+  onClickGuideChapter: (chapterId: string) => void;
+  onToggleGuideChapterTree: (chapterId: string) => void;
   onSwitchToAllChanges: () => void;
   onToggleViewed: (file: DiffFileSummary) => void;
 }
@@ -76,49 +75,28 @@ const STATUS_LETTER: Record<DiffFileSummary['status'], string> = {
   untracked: 'A',
 };
 
-function getFileTypeBadge(fileName: string): { label: string; cls: string } {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.tsx')) return { label: 'TX', cls: 'ft-tsx' };
-  if (lower.endsWith('.ts') || lower.endsWith('.mts')) return { label: 'TS', cls: 'ft-ts' };
-  if (lower.endsWith('.jsx')) return { label: 'JX', cls: 'ft-js' };
-  if (lower.endsWith('.js') || lower.endsWith('.mjs')) return { label: 'JS', cls: 'ft-js' };
-  if (lower.endsWith('.json') || lower.endsWith('.jsonc')) return { label: '{}', cls: 'ft-json' };
-  if (lower.endsWith('.css') || lower.endsWith('.scss') || lower.endsWith('.less')) {
-    return { label: '#', cls: 'ft-css' };
-  }
-  if (lower.endsWith('.md') || lower.endsWith('.mdx')) return { label: 'MD', cls: 'ft-md' };
-  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return { label: 'YM', cls: 'ft-yaml' };
-  if (lower.endsWith('.py')) return { label: 'PY', cls: 'ft-py' };
-  if (lower.endsWith('.go')) return { label: 'GO', cls: 'ft-go' };
-  if (lower.endsWith('.rs')) return { label: 'RS', cls: 'ft-rs' };
-  return { label: '·', cls: 'ft-generic' };
-}
-
-function formatChapterNum(index: number): string {
-  return String(index).padStart(2, '0');
-}
-
 export const Sidebar: React.FC<SidebarProps> = ({
   topology,
   repos,
   comments,
-  summary,
   scope,
   streamMode,
   guide,
+  guideReadingMode,
+  activeChapterId,
   orcaAvailable = true,
   activeFileId,
   onlyUnviewed,
   mutationsDisabled = false,
   listOptions,
-  collapsedChapters,
+  expandedTreeChapters,
   onChangeScope,
   onToggleOnlyUnviewed,
   onUpdateListOptions,
   onSelectFile,
   onSelectFileInGuide,
-  onToggleChapterCollapse,
-  onJumpToChapter,
+  onClickGuideChapter,
+  onToggleGuideChapterTree,
   onSwitchToAllChanges,
   onToggleViewed,
 }) => {
@@ -130,8 +108,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {},
   );
   const [zeroReposOpen, setZeroReposOpen] = useState(false);
-  const [unplacedCollapsed, setUnplacedCollapsed] = useState(false);
-  const [addedCollapsed, setAddedCollapsed] = useState(false);
 
   const listMenuRef = useRef<HTMLDivElement>(null);
 
@@ -218,7 +194,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const q = searchQuery.trim();
     const qLower = q.toLowerCase();
 
-    const matchesEntry = (file: DiffFileSummary, summaryText?: string, secTitle?: string) => {
+    const matchesEntry = (
+      file: DiffFileSummary,
+      summaryText?: string,
+      secTitle?: string,
+    ) => {
       if (onlyUnviewed && file.viewedStatus === 'viewed') return false;
       if (!q) return true;
       if (scoreFileSearch(file, q) !== null) return true;
@@ -228,14 +208,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
 
     const chapters = guide.sections.map((sec) => {
-      const liveItems: Array<{ file: DiffFileSummary; summary: string; drift: GuideFileDrift }> = [];
+      const liveItems: Array<{
+        file: DiffFileSummary;
+        summary: string;
+        drift: GuideFileDrift;
+      }> = [];
+      const distinctRepos = new Set<string>();
       for (const gf of sec.files) {
         const live = fileById.get(gf.id);
         if (live) {
           liveItems.push({ file: live, summary: gf.summary, drift: gf.drift });
+          distinctRepos.add(live.repoId);
         }
       }
-      const viewedCount = liveItems.filter((item) => item.file.viewedStatus === 'viewed').length;
+      const viewedCount = liveItems.filter(
+        (item) => item.file.viewedStatus === 'viewed',
+      ).length;
       const visibleItems = liveItems.filter((item) =>
         matchesEntry(item.file, item.summary, sec.title),
       );
@@ -244,6 +232,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         totalLive: liveItems.length,
         viewedCount,
         visibleItems,
+        isMixedRepos: distinctRepos.size > 1,
       };
     });
 
@@ -253,6 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return file ? { file, drift: uf.drift } : null;
       })
       .filter((x): x is { file: DiffFileSummary; drift: GuideFileDrift } => x !== null);
+    const unplacedRepos = new Set(unplacedLive.map((i) => i.file.repoId));
     const unplacedViewed = unplacedLive.filter(
       (item) => item.file.viewedStatus === 'viewed',
     ).length;
@@ -261,6 +251,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const addedLive = guide.addedFiles
       .map((id) => fileById.get(id))
       .filter((f): f is DiffFileSummary => f !== undefined);
+    const addedRepos = new Set(addedLive.map((f) => f.repoId));
     const addedViewed = addedLive.filter((f) => f.viewedStatus === 'viewed').length;
     const addedVisible = addedLive.filter((f) => matchesEntry(f));
 
@@ -269,9 +260,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       unplacedLive,
       unplacedViewed,
       unplacedVisible,
+      unplacedMixedRepos: unplacedRepos.size > 1,
       addedLive,
       addedViewed,
       addedVisible,
+      addedMixedRepos: addedRepos.size > 1,
     };
   }, [guide, fileById, onlyUnviewed, searchQuery]);
 
@@ -322,13 +315,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const renderGuideFileRow = (
     file: DiffFileSummary,
-    drift?: GuideFileDrift,
+    chapterId: string,
+    options: { drift?: GuideFileDrift; showRepoHint?: boolean } = {},
   ) => {
     const isActive = activeFileId === file.id;
     const isViewed = file.viewedStatus === 'viewed';
-    const isChangedSinceViewed = file.viewedStatus === 'changed-since-viewed';
+    const isDrifted =
+      options.drift === 'modified' || file.viewedStatus === 'changed-since-viewed';
     const noteCount = commentCountByFile.get(file.id) ?? 0;
     const { baseName } = splitPathParts(file.path);
+    const statLabel =
+      file.deletions > 0 ? `+${file.additions} −${file.deletions}` : `+${file.additions}`;
 
     return (
       <div
@@ -336,67 +333,72 @@ export const Sidebar: React.FC<SidebarProps> = ({
         role="treeitem"
         aria-selected={isActive}
         tabIndex={0}
-        className={`tree-file-row guide-outline-file-row ${isActive ? 'active' : ''} ${isViewed ? 'viewed' : ''}`}
-        onClick={() => onSelectFileInGuide(file.id)}
+        className={`vs-tree-file ${isViewed ? 'viewed' : ''} ${isActive ? 'selected' : ''}`}
+        onClick={() => onSelectFileInGuide(file.id, chapterId)}
         onDoubleClick={() => onSelectFile(file.id)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            onSelectFileInGuide(file.id);
+            onSelectFileInGuide(file.id, chapterId);
           }
         }}
         title={file.prefixedPath}
         data-testid={`guide-sidebar-file-${file.id}`}
       >
-        {topology.mode === 'multi-repo' && (
-          <span className="guide-repo-tag" title={file.repoName}>
-            {file.repoId}
+        <span className="vs-file-ico">
+          <FileText size={13} strokeWidth={1.45} />
+        </span>
+
+        {options.showRepoHint && (
+          <span className="vs-tree-repo-hint" title={file.repoName}>
+            {file.repoName}
           </span>
         )}
-        <span className="tree-file-name">{baseName}</span>
 
-        <span className="tree-row-right">
-          {drift === 'modified' && (
-            <span className="guide-drift-badge" title="导读后有新改动">
-              已改动
-            </span>
-          )}
-          {isChangedSinceViewed && drift !== 'modified' && (
-            <span className="changed-dot" title="审后有新改动" />
-          )}
-          {noteCount > 0 && (
-            <span className="tree-comment-pill" title={`${noteCount} 条备注`}>
+        <span className={`vs-tree-fname ${isDrifted && !isViewed ? 'drifted' : ''}`}>
+          {baseName}
+        </span>
+
+        <span className="vs-tree-right">
+          {noteCount > 0 ? (
+            <span className="vs-tree-cmt-count" title={`${noteCount} 条批注`}>
               {noteCount}
             </span>
+          ) : (
+            <span className="vs-tree-stat">{statLabel}</span>
           )}
-          <span className="tree-file-deltas">
-            {file.additions > 0 && <span className="stat-add">+{file.additions}</span>}
-            {file.deletions > 0 && <span className="stat-del">−{file.deletions}</span>}
-          </span>
+
           <button
             type="button"
-            className="guide-open-tab-btn"
-            title="在独立标签中打开"
+            className="vs-tree-open-tab"
+            title="在独立标签中打开（Diff / Current / Original）"
             onClick={(e) => {
               e.stopPropagation();
               onSelectFile(file.id);
             }}
             data-testid={`guide-sidebar-open-tab-${file.id}`}
           >
-            <ExternalLink size={10} />
+            <ExternalLink size={11} />
           </button>
+
           <button
             type="button"
-            className={`tree-viewed-btn ${isViewed ? 'checked' : ''}`}
+            className={`vs-git-letter-btn ${isViewed ? 'ok' : isDrifted ? 'mod' : ''}`}
             disabled={mutationsDisabled}
-            title={isViewed ? '已阅（点击取消）' : '标记已阅 (V)'}
+            title={
+              isViewed
+                ? '已阅（点击取消）'
+                : isDrifted
+                  ? '导读后有改动（点击标记已阅）'
+                  : '标记已阅'
+            }
             onClick={(e) => {
               e.stopPropagation();
               onToggleViewed(file);
             }}
             data-testid={`sidebar-viewed-${file.id}`}
           >
-            {isViewed ? <Check size={10} /> : <span className="unviewed-dot" />}
+            {isViewed ? '✓' : isDrifted ? 'M' : ''}
           </button>
         </span>
       </div>
@@ -405,40 +407,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const renderTreeNodes = (nodes: FileTreeNode[], depth: number): React.ReactNode => {
     return nodes.map((node) => {
-      const padLeft = 8 + depth * 12;
+      const marginLeft = 10 + depth * 12;
 
       if (node.kind === 'folder') {
         const isCollapsed = Boolean(collapsedFolders[node.key]);
-        const compactLabel = formatCompactFolderLabel(node.label, Math.max(14, 24 - depth * 2));
+        const compactLabel = formatCompactFolderLabel(
+          node.label,
+          Math.max(14, 24 - depth * 2),
+        );
         const allViewed = node.fileCount > 0 && node.viewedCount === node.fileCount;
 
         return (
           <div key={node.key}>
             <button
               type="button"
-              className={`tree-folder-row ${allViewed ? 'viewed' : ''}`}
-              style={{ paddingLeft: padLeft }}
+              className={`vs-tree-folder ${allViewed ? 'viewed' : ''}`}
+              style={{ marginLeft }}
               onClick={() => toggleFolder(node.key)}
               title={node.fullPath}
               data-testid={`tree-folder-${node.fullPath}`}
             >
-              <span className="tree-chevron">
+              <span className="vs-tree-chev">
                 {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
               </span>
               {isCollapsed ? (
-                <Folder size={12} className="tree-folder-icon" />
+                <Folder size={13} className="vs-folder-ico" />
               ) : (
-                <FolderOpen size={12} className="tree-folder-icon" />
+                <FolderOpen size={13} className="vs-folder-ico" />
               )}
-              <span className="tree-folder-label">{compactLabel}</span>
-              <span className="tree-row-stats">
-                {node.additions > 0 && (
-                  <span className="stat-add">+{node.additions}</span>
-                )}
-                {node.deletions > 0 && (
-                  <span className="stat-del">−{node.deletions}</span>
-                )}
-                {!allViewed && <span className="unviewed-dot" />}
+              <span className="vs-tree-ch-label">{compactLabel}</span>
+              <span className="vs-tree-right">
+                <span className="vs-tree-stat">
+                  {node.additions > 0 && `+${node.additions}`}
+                  {node.additions > 0 && node.deletions > 0 ? ' ' : ''}
+                  {node.deletions > 0 && `−${node.deletions}`}
+                </span>
               </span>
             </button>
             {!isCollapsed && renderTreeNodes(node.children, depth + 1)}
@@ -451,7 +454,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const isViewed = file.viewedStatus === 'viewed';
       const isChangedSinceViewed = file.viewedStatus === 'changed-since-viewed';
       const noteCount = commentCountByFile.get(file.id) ?? 0;
-      const ft = getFileTypeBadge(node.name);
+      const statLabel =
+        file.deletions > 0 ? `+${file.additions} −${file.deletions}` : `+${file.additions}`;
+      const statusChar = STATUS_LETTER[file.status];
 
       return (
         <div
@@ -459,8 +464,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           role="treeitem"
           aria-selected={isActive}
           tabIndex={0}
-          className={`tree-file-row ${isActive ? 'active' : ''} ${isViewed ? 'viewed' : ''}`}
-          style={{ paddingLeft: padLeft }}
+          className={`vs-tree-file vs-all-tree-file ${isActive ? 'selected' : ''} ${isViewed ? 'viewed' : ''}`}
+          style={{ marginLeft }}
           onClick={() => onSelectFile(file.id)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -471,41 +476,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
           title={file.prefixedPath}
           data-testid={`sidebar-file-${file.id}`}
         >
-          <span className={`ft-badge ${ft.cls}`}>{ft.label}</span>
-          <span className="tree-file-name">{node.name}</span>
+          <span className="vs-file-ico">
+            <FileText size={13} strokeWidth={1.45} />
+          </span>
+          <span
+            className={`vs-tree-fname ${isChangedSinceViewed && !isViewed ? 'drifted' : ''}`}
+          >
+            {node.name}
+          </span>
 
-          <span className="tree-row-right">
-            {isChangedSinceViewed && (
-              <span className="changed-dot" title="审后有新改动" />
-            )}
-            {noteCount > 0 && (
-              <span className="tree-comment-pill" title={`${noteCount} 条备注`}>
+          <span className="vs-tree-right">
+            {noteCount > 0 ? (
+              <span className="vs-tree-cmt-count" title={`${noteCount} 条批注`}>
                 {noteCount}
               </span>
+            ) : (
+              <span className="vs-tree-stat">{statLabel}</span>
             )}
-            <span className="tree-file-deltas">
-              {file.additions > 0 && (
-                <span className="stat-add">+{file.additions}</span>
-              )}
-              {file.deletions > 0 && (
-                <span className="stat-del">−{file.deletions}</span>
-              )}
-            </span>
-            <span className={`tree-status-char status-${file.status}`}>
-              {STATUS_LETTER[file.status]}
-            </span>
             <button
               type="button"
-              className={`tree-viewed-btn ${isViewed ? 'checked' : ''}`}
+              className={`vs-git-letter-btn ${isViewed ? 'ok' : `status-${file.status}`}`}
               disabled={mutationsDisabled}
-              title={isViewed ? '已阅（点击取消）' : '标记已阅 (V)'}
+              title={isViewed ? '已阅（点击取消）' : '点击标记已阅'}
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleViewed(file);
               }}
               data-testid={`sidebar-viewed-${file.id}`}
             >
-              {isViewed ? <Check size={10} /> : <span className="unviewed-dot" />}
+              {isViewed ? '✓' : statusChar}
             </button>
           </span>
         </div>
@@ -524,28 +523,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (files.length === 0) return null;
     const collapsed = isCategoryCollapsed(repoId, cat);
     const viewedCount = files.filter((f) => f.viewedStatus === 'viewed').length;
-    const add = files.reduce((s, f) => s + f.additions, 0);
-    const del = files.reduce((s, f) => s + f.deletions, 0);
 
     return (
-      <div key={`${repoId}:${cat}`} className="tree-category-block">
+      <div key={`${repoId}:${cat}`} className="vs-cat-block">
         <button
           type="button"
-          className="tree-category-header"
+          className={`vs-tree-ch vs-cat-row ${collapsed ? 'closed' : ''}`}
           onClick={() => toggleCategory(repoId, cat)}
           data-testid={`cat-toggle-${repoId}-${cat}`}
         >
-          <span className="tree-cat-left">
-            {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-            {icon}
-            <span>{label}</span>
+          <span className="vs-tree-chev">
+            <ChevronDown size={12} />
           </span>
-          <span className="tree-cat-right">
-            <span className="tree-cat-progress">
-              {viewedCount}/{files.length}
-            </span>
-            {add > 0 && <span className="stat-add">+{add}</span>}
-            {del > 0 && <span className="stat-del">−{del}</span>}
+          {icon}
+          <span className="vs-tree-ch-label">{label}</span>
+          <span className="vs-tree-count">
+            {viewedCount}/{files.length}
           </span>
         </button>
         {!collapsed && renderTreeNodes(nodes, 1)}
@@ -553,159 +546,148 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   };
 
-  const totalFiles = summary?.totalFiles ?? 0;
-  const viewedFiles = summary?.viewedFiles ?? 0;
   const hasSearch = searchQuery.trim().length > 0;
 
   return (
-    <aside className="sidebar" data-testid="sidebar">
-      <div className="sidebar-top">
-        <div className="sidebar-scope-row">
-          <div className="mini-segmented full" role="group" aria-label="Diff 范围">
-            <button
-              type="button"
-              className={`mini-seg-btn ${scope === 'branch' ? 'active' : ''}`}
-              onClick={() => onChangeScope('branch')}
-              data-testid="scope-branch-btn"
-            >
-              对比基线全量
-            </button>
-            <button
-              type="button"
-              className={`mini-seg-btn ${scope === 'uncommitted' ? 'active' : ''}`}
-              onClick={() => onChangeScope('uncommitted')}
-              data-testid="scope-uncommitted-btn"
-            >
-              仅未提交
-            </button>
-          </div>
+    <aside className="vs-sidebar" data-testid="sidebar">
+      <div className="vs-sb-top">
+        <div className="vs-scope-tabs" role="group" aria-label="Diff 范围">
+          <button
+            type="button"
+            className={scope === 'branch' ? 'active' : ''}
+            onClick={() => onChangeScope('branch')}
+            data-testid="scope-branch-btn"
+          >
+            对比基线全量
+          </button>
+          <button
+            type="button"
+            className={scope === 'uncommitted' ? 'active' : ''}
+            onClick={() => onChangeScope('uncommitted')}
+            data-testid="scope-uncommitted-btn"
+          >
+            仅未提交
+          </button>
         </div>
 
-        <div className="sidebar-toolbar-row">
-          <span className="changes-counter" data-testid="viewed-progress">
-            Changes <strong>{viewedFiles}/{totalFiles}</strong>
-          </span>
-
-          <div className="sidebar-toolbar-icons">
-            <button
-              type="button"
-              className={`micro-icon-btn ${onlyUnviewed ? 'active' : ''}`}
-              onClick={onToggleOnlyUnviewed}
-              title={onlyUnviewed ? '显示全部文件（含已阅）' : '隐藏已阅文件'}
-              aria-pressed={onlyUnviewed}
-              data-testid="filter-unviewed-btn"
-            >
-              {onlyUnviewed ? <EyeOff size={13} /> : <Eye size={13} />}
-            </button>
-
-            <div className="popover-anchor" ref={listMenuRef}>
+        <div className="vs-search-row">
+          <div className="vs-search-wrap">
+            <input
+              type="text"
+              className="vs-search-input"
+              placeholder="筛选文件..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              data-testid="sidebar-search-input"
+            />
+            {searchQuery && (
               <button
                 type="button"
-                className={`micro-icon-btn ${listMenuOpen ? 'active' : ''}`}
-                onClick={() => setListMenuOpen((v) => !v)}
-                title="列表选项 (List options)"
-                aria-expanded={listMenuOpen}
-                data-testid="list-options-btn"
+                className="vs-search-clear"
+                onClick={() => setSearchQuery('')}
+                aria-label="清除搜索"
               >
-                <MoreHorizontal size={14} />
+                <X size={11} />
               </button>
-
-              {listMenuOpen && (
-                <div
-                  className="popover list-options-popover"
-                  data-testid="list-options-popover"
-                >
-                  {streamMode === 'all' && (
-                    <>
-                      <button
-                        type="button"
-                        className="menu-item"
-                        onClick={handleCollapseAllFolders}
-                      >
-                        <span>折叠全部目录</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="menu-item"
-                        onClick={handleExpandAllFolders}
-                      >
-                        <span>展开全部目录</span>
-                      </button>
-                      <div className="popover-divider" />
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    className="menu-item"
-                    onClick={() =>
-                      onUpdateListOptions({
-                        autoMarkViewed: !listOptions.autoMarkViewed,
-                      })
-                    }
-                    data-testid="auto-mark-viewed-toggle"
-                  >
-                    <span>滚动自动标已阅</span>
-                    {listOptions.autoMarkViewed && (
-                      <Check size={13} className="accent-icon" />
-                    )}
-                  </button>
-
-                  {streamMode === 'all' && (
-                    <>
-                      <div className="popover-divider" />
-                      <div className="menu-section-label">分组方式</div>
-                      {(
-                        [
-                          ['kind', '按类型 (Code / Tests / Generated)'],
-                          ['tree', '仅目录树'],
-                        ] as Array<[SidebarGroupBy, string]>
-                      ).map(([val, label]) => (
-                        <button
-                          key={val}
-                          type="button"
-                          className="menu-item"
-                          onClick={() => onUpdateListOptions({ groupBy: val })}
-                          data-testid={`group-by-${val}`}
-                        >
-                          <span>{label}</span>
-                          {listOptions.groupBy === val && (
-                            <Check size={13} className="accent-icon" />
-                          )}
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
+            )}
           </div>
-        </div>
 
-        <div className="sidebar-search-wrap">
-          <Search size={12} className="search-icon" />
-          <input
-            type="text"
-            className="sidebar-search-input"
-            placeholder="Search..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            data-testid="sidebar-search-input"
-          />
-          {searchQuery && (
+          <div className="popover-anchor" ref={listMenuRef}>
             <button
               type="button"
-              className="search-clear-btn"
-              onClick={() => setSearchQuery('')}
-              aria-label="清除搜索"
+              className={`vs-icon-btn vs-sb-more-btn ${listMenuOpen ? 'active' : ''}`}
+              onClick={() => setListMenuOpen((v) => !v)}
+              title="列表选项 (List options)"
+              aria-expanded={listMenuOpen}
+              data-testid="list-options-btn"
             >
-              <X size={11} />
+              <MoreHorizontal size={14} />
             </button>
-          )}
+
+            {listMenuOpen && (
+              <div
+                className="popover list-options-popover"
+                data-testid="list-options-popover"
+              >
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => {
+                    onToggleOnlyUnviewed();
+                    setListMenuOpen(false);
+                  }}
+                >
+                  <span>隐藏已阅文件</span>
+                  {onlyUnviewed && <Check size={13} className="accent-icon" />}
+                </button>
+
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() =>
+                    onUpdateListOptions({
+                      autoMarkViewed: !listOptions.autoMarkViewed,
+                    })
+                  }
+                  data-testid="auto-mark-viewed-toggle"
+                >
+                  <span>滚动自动标已阅</span>
+                  {listOptions.autoMarkViewed && (
+                    <Check size={13} className="accent-icon" />
+                  )}
+                </button>
+
+                {streamMode === 'all' && (
+                  <>
+                    <div className="popover-divider" />
+                    <button
+                      type="button"
+                      className="menu-item"
+                      onClick={handleCollapseAllFolders}
+                    >
+                      <span>折叠全部目录</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="menu-item"
+                      onClick={handleExpandAllFolders}
+                    >
+                      <span>展开全部目录</span>
+                    </button>
+                    <div className="popover-divider" />
+                    <div className="menu-section-label">分组方式</div>
+                    {(
+                      [
+                        ['kind', '按类型 (Code / Tests / Generated)'],
+                        ['tree', '仅目录树'],
+                      ] as Array<[SidebarGroupBy, string]>
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className="menu-item"
+                        onClick={() => onUpdateListOptions({ groupBy: val })}
+                        data-testid={`group-by-${val}`}
+                      >
+                        <span>{label}</span>
+                        {listOptions.groupBy === val && (
+                          <Check size={13} className="accent-icon" />
+                        )}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="sidebar-scroll" role="tree" aria-label={streamMode === 'guide' ? '导读章节大纲' : '变更文件树'}>
+      <div
+        className="vs-tree"
+        role="tree"
+        aria-label={streamMode === 'guide' ? '导读章节大纲' : '变更文件树'}
+      >
         {streamMode === 'guide' ? (
           !guideOutline ? (
             <div className="guide-sidebar-empty" data-testid="guide-sidebar-empty">
@@ -713,117 +695,115 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <p>当前范围尚无导读</p>
               <span>
                 {orcaAvailable
-                  ? '可在右侧一键通知 Orca 会话生成，或先浏览全量文件树。'
-                  : '可在右侧复制导读生成提示词粘贴给 Coding Agent，或先浏览全量文件树。'}
+                  ? '可在右侧一键通知 Orca 会话生成，或先浏览全部变更。'
+                  : '可在右侧复制导读生成提示词粘贴给 Coding Agent，或先浏览全部变更。'}
               </span>
               <button
                 type="button"
                 className="btn btn-xs"
                 onClick={onSwitchToAllChanges}
               >
-                切换到 All changes
+                切换到全部变更
               </button>
             </div>
           ) : (
-            <div className="guide-outline" data-testid="guide-sidebar-outline">
-              {guideOutline.chapters.map(({ section, totalLive, viewedCount, visibleItems }) => {
-                if (hasSearch && visibleItems.length === 0) return null;
-                if (onlyUnviewed && visibleItems.length === 0 && totalLive > 0) return null;
+            <div data-testid="guide-sidebar-outline">
+              {guideOutline.chapters.map(
+                ({ section, totalLive, viewedCount, visibleItems, isMixedRepos }) => {
+                  if (hasSearch && visibleItems.length === 0) return null;
+                  if (onlyUnviewed && visibleItems.length === 0 && totalLive > 0) {
+                    return null;
+                  }
 
-                const isCollapsed = hasSearch
-                  ? false
-                  : Boolean(collapsedChapters[section.id]);
+                  const cleanTitle = cleanChapterTitle(section.title);
+                  const isActive = activeChapterId === section.id;
+                  const isOpen = hasSearch
+                    ? true
+                    : Boolean(expandedTreeChapters[section.id]);
 
-                return (
-                  <div
-                    key={section.id}
-                    className="guide-chapter-outline-group"
-                    data-testid={`guide-outline-chapter-${section.id}`}
-                  >
-                    <div className="guide-chapter-outline-header">
-                      <button
-                        type="button"
-                        className="guide-chapter-toggle-btn"
-                        onClick={() => onToggleChapterCollapse(section.id)}
-                        aria-expanded={!isCollapsed}
-                        title={isCollapsed ? '展开章节' : '折叠章节'}
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight size={12} />
-                        ) : (
-                          <ChevronDown size={12} />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="guide-chapter-jump-btn"
-                        onClick={() => onJumpToChapter(section.id)}
-                        title={`${formatChapterNum(section.index)} · ${section.title}`}
+                  return (
+                    <div
+                      key={section.id}
+                      data-testid={`guide-outline-chapter-${section.id}`}
+                    >
+                      <div
+                        className={`vs-tree-ch ${isActive ? 'active' : ''} ${isOpen ? '' : 'closed'}`}
+                        onClick={() => onClickGuideChapter(section.id)}
+                        title={cleanTitle}
                         data-testid={`guide-outline-jump-${section.id}`}
                       >
-                        <span className="guide-chapter-num">
-                          {formatChapterNum(section.index)}
+                        <span
+                          className="vs-tree-chev"
+                          onClick={(e) => {
+                            if (guideReadingMode === 'stream' || isActive) {
+                              e.stopPropagation();
+                              onToggleGuideChapterTree(section.id);
+                            }
+                          }}
+                        >
+                          <ChevronDown size={12} strokeWidth={1.6} />
                         </span>
-                        <span className="guide-chapter-title">{section.title}</span>
-                        <span className="guide-chapter-progress">
+                        <span className="vs-tree-ch-label">{cleanTitle}</span>
+                        <span className="vs-tree-count">
                           {viewedCount}/{totalLive}
                         </span>
-                      </button>
-                    </div>
-
-                    {!isCollapsed && (
-                      <div className="guide-chapter-outline-files">
-                        {visibleItems.length === 0 ? (
-                          <div className="sidebar-empty-hint">
-                            {totalLive === 0 ? '本章文件均已撤回' : '全部已阅'}
-                          </div>
-                        ) : (
-                          visibleItems.map(({ file, drift }) =>
-                            renderGuideFileRow(file, drift),
-                          )
-                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+
+                      {isOpen && (
+                        <div className="vs-tree-children">
+                          {visibleItems.length === 0 ? (
+                            <div className="sidebar-empty-hint">
+                              {totalLive === 0 ? '本章文件均已撤回' : '全部已阅'}
+                            </div>
+                          ) : (
+                            visibleItems.map(({ file, drift }) =>
+                              renderGuideFileRow(file, section.id, {
+                                drift,
+                                showRepoHint:
+                                  topology.mode === 'multi-repo' && isMixedRepos,
+                              }),
+                            )
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              )}
 
               {guideOutline.unplacedLive.length > 0 &&
                 (!hasSearch || guideOutline.unplacedVisible.length > 0) &&
                 (!onlyUnviewed || guideOutline.unplacedVisible.length > 0) && (
-                  <div
-                    className="guide-chapter-outline-group trailing"
-                    data-testid="guide-outline-unplaced"
-                  >
-                    <div className="guide-chapter-outline-header">
-                      <button
-                        type="button"
-                        className="guide-chapter-toggle-btn"
-                        onClick={() => setUnplacedCollapsed((v) => !v)}
-                        aria-expanded={!unplacedCollapsed}
+                  <div data-testid="guide-outline-unplaced">
+                    <div
+                      className={`vs-tree-ch ${activeChapterId === '__unplaced__' ? 'active' : ''} ${hasSearch || expandedTreeChapters.__unplaced__ ? '' : 'closed'}`}
+                      onClick={() => onClickGuideChapter('__unplaced__')}
+                      title="其它未归章文件"
+                    >
+                      <span
+                        className="vs-tree-chev"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleGuideChapterTree('__unplaced__');
+                        }}
                       >
-                        {unplacedCollapsed && !hasSearch ? (
-                          <ChevronRight size={12} />
-                        ) : (
-                          <ChevronDown size={12} />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="guide-chapter-jump-btn"
-                        onClick={() => onJumpToChapter('__unplaced__')}
-                      >
-                        <FileCog size={12} className="muted-icon" />
-                        <span className="guide-chapter-title">其它未归章文件</span>
-                        <span className="guide-chapter-progress">
-                          {guideOutline.unplacedViewed}/{guideOutline.unplacedLive.length}
-                        </span>
-                      </button>
+                        <ChevronDown size={12} strokeWidth={1.6} />
+                      </span>
+                      <FileCog size={12} className="muted-icon" />
+                      <span className="vs-tree-ch-label">其它未归章文件</span>
+                      <span className="vs-tree-count">
+                        {guideOutline.unplacedViewed}/{guideOutline.unplacedLive.length}
+                      </span>
                     </div>
-                    {(!unplacedCollapsed || hasSearch) && (
-                      <div className="guide-chapter-outline-files">
+                    {(hasSearch || expandedTreeChapters.__unplaced__) && (
+                      <div className="vs-tree-children">
                         {guideOutline.unplacedVisible.map(({ file, drift }) =>
-                          renderGuideFileRow(file, drift),
+                          renderGuideFileRow(file, '__unplaced__', {
+                            drift,
+                            showRepoHint:
+                              topology.mode === 'multi-repo' &&
+                              guideOutline.unplacedMixedRepos,
+                          }),
                         )}
                       </div>
                     )}
@@ -833,39 +813,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {guideOutline.addedLive.length > 0 &&
                 (!hasSearch || guideOutline.addedVisible.length > 0) &&
                 (!onlyUnviewed || guideOutline.addedVisible.length > 0) && (
-                  <div
-                    className="guide-chapter-outline-group trailing added"
-                    data-testid="guide-outline-added"
-                  >
-                    <div className="guide-chapter-outline-header">
-                      <button
-                        type="button"
-                        className="guide-chapter-toggle-btn"
-                        onClick={() => setAddedCollapsed((v) => !v)}
-                        aria-expanded={!addedCollapsed}
+                  <div data-testid="guide-outline-added">
+                    <div
+                      className={`vs-tree-ch ${activeChapterId === '__added__' ? 'active' : ''} ${hasSearch || expandedTreeChapters.__added__ ? '' : 'closed'}`}
+                      onClick={() => onClickGuideChapter('__added__')}
+                      title="导读后新增变更"
+                    >
+                      <span
+                        className="vs-tree-chev"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleGuideChapterTree('__added__');
+                        }}
                       >
-                        {addedCollapsed && !hasSearch ? (
-                          <ChevronRight size={12} />
-                        ) : (
-                          <ChevronDown size={12} />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="guide-chapter-jump-btn"
-                        onClick={() => onJumpToChapter('__added__')}
-                      >
-                        <Sparkles size={12} className="warning-icon" />
-                        <span className="guide-chapter-title">导读后新增变更</span>
-                        <span className="guide-chapter-progress">
-                          {guideOutline.addedViewed}/{guideOutline.addedLive.length}
-                        </span>
-                      </button>
+                        <ChevronDown size={12} strokeWidth={1.6} />
+                      </span>
+                      <Sparkles size={12} className="vs-amber-ico" />
+                      <span className="vs-tree-ch-label">导读后新增变更</span>
+                      <span className="vs-tree-count">
+                        {guideOutline.addedViewed}/{guideOutline.addedLive.length}
+                      </span>
                     </div>
-                    {(!addedCollapsed || hasSearch) && (
-                      <div className="guide-chapter-outline-files">
+                    {(hasSearch || expandedTreeChapters.__added__) && (
+                      <div className="vs-tree-children">
                         {guideOutline.addedVisible.map((file) =>
-                          renderGuideFileRow(file),
+                          renderGuideFileRow(file, '__added__', {
+                            showRepoHint:
+                              topology.mode === 'multi-repo' &&
+                              guideOutline.addedMixedRepos,
+                          }),
                         )}
                       </div>
                     )}
@@ -875,11 +851,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )
         ) : topology.mode === 'single-repo' && repoTrees[0] ? (
           <>
-            <div className="single-repo-branch-bar">
+            <div className="vs-branch-bar">
               <GitBranch size={11} className="muted-icon" />
-              <span className="mono-truncate">{repoTrees[0].repo.currentBranch}</span>
+              <span className="vs-branch-name">{repoTrees[0].repo.currentBranch}</span>
               {repoTrees[0].repo.baseRef && (
-                <span className="muted-text">← {repoTrees[0].repo.baseRef}</span>
+                <span className="vs-branch-base">← {repoTrees[0].repo.baseRef}</span>
               )}
             </div>
             {listOptions.groupBy === 'tree' ? (
@@ -918,10 +894,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {repoTrees.map(({ repo, filtered, flatTree, categoryTrees }) => {
               const isCollapsed = Boolean(collapsedRepos[repo.id]);
               return (
-                <div key={repo.id} className="repo-tree-section">
+                <div key={repo.id} className="vs-repo-group">
                   <button
                     type="button"
-                    className="repo-tree-header"
+                    className={`vs-tree-ch vs-repo-row ${isCollapsed ? 'closed' : ''}`}
                     onClick={() =>
                       setCollapsedRepos((prev) => ({
                         ...prev,
@@ -930,38 +906,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }
                     data-testid={`sidebar-repo-${repo.id}`}
                   >
-                    <span className="repo-tree-title">
-                      {isCollapsed ? (
-                        <ChevronRight size={13} />
-                      ) : (
-                        <ChevronDown size={13} />
-                      )}
-                      <span className="repo-tree-name">{repo.displayName}</span>
-                      <span className="chip-subtle">{repo.totalChangedFiles}</span>
+                    <span className="vs-tree-chev">
+                      <ChevronDown size={12} />
                     </span>
-                    <span className="repo-tree-deltas">
-                      {repo.additions > 0 && (
-                        <span className="stat-add">+{repo.additions}</span>
-                      )}
-                      {repo.deletions > 0 && (
-                        <span className="stat-del">−{repo.deletions}</span>
-                      )}
+                    <span className="vs-tree-ch-label vs-repo-label">
+                      {repo.displayName}
                     </span>
+                    <span className="vs-tree-count">{repo.totalChangedFiles}</span>
                   </button>
 
                   {!isCollapsed && (
                     <>
-                      <div className="repo-tree-meta">
-                        <span className="mono-truncate">
+                      <div className="vs-branch-bar">
+                        <span className="vs-branch-name">
                           {repo.currentBranch}
                           {repo.baseRef ? ` ← ${repo.baseRef}` : ''}
                         </span>
-                        {repo.committedCount > 0 && (
-                          <span className="chip-accent">{repo.committedCount}c</span>
-                        )}
-                        {repo.uncommittedCount > 0 && (
-                          <span className="chip-amber">{repo.uncommittedCount} 未提交</span>
-                        )}
                       </div>
 
                       {filtered.length === 0 ? (
@@ -1005,27 +965,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
 
             {zeroRepos.length > 0 && (
-              <div className="zero-repos-block">
+              <div className="vs-zero-repos">
                 <button
                   type="button"
-                  className="tree-category-header"
+                  className={`vs-tree-ch vs-cat-row ${zeroReposOpen ? '' : 'closed'}`}
                   onClick={() => setZeroReposOpen((v) => !v)}
                   data-testid="zero-repos-toggle"
                 >
-                  <span className="tree-cat-left">
-                    {zeroReposOpen ? (
-                      <ChevronDown size={12} />
-                    ) : (
-                      <ChevronRight size={12} />
-                    )}
-                    <span>无改动仓库 ({zeroRepos.length})</span>
+                  <span className="vs-tree-chev">
+                    <ChevronDown size={12} />
+                  </span>
+                  <span className="vs-tree-ch-label">
+                    无改动仓库 ({zeroRepos.length})
                   </span>
                 </button>
                 {zeroReposOpen &&
                   zeroRepos.map((repo) => (
-                    <div key={repo.id} className="zero-repo-row">
+                    <div key={repo.id} className="vs-zero-repo-row">
                       <span>{repo.displayName}</span>
-                      <span className="zero-repo-branch">{repo.currentBranch}</span>
+                      <span className="vs-zero-repo-branch">{repo.currentBranch}</span>
                     </div>
                   ))}
               </div>

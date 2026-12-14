@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Diff, Layers, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { DiffFileSummary, StreamMode } from '../../shared/types.js';
 import { splitPathParts } from '../../shared/fileTree.js';
 
@@ -32,42 +32,39 @@ export const TabStrip: React.FC<TabStripProps> = ({
   const isAllActive = focusedFileId === null && streamMode === 'all';
 
   return (
-    <div className="tab-strip" role="tablist" aria-label="评审视图标签" data-testid="tab-strip">
+    <div
+      className="vs-tabs"
+      role="tablist"
+      aria-label="评审视图标签"
+      data-testid="tab-strip"
+    >
       <button
         type="button"
         role="tab"
         aria-selected={isGuideActive}
-        className={`tab-item pinned ${isGuideActive ? 'active' : ''}`}
+        className={`vs-tab ${isGuideActive ? 'active' : ''}`}
         onClick={() => onSelectStreamMode('guide')}
+        title={
+          guideSectionCount !== null
+            ? guideIsStale
+              ? `导读（${guideSectionCount} 章，导读后有新改动）`
+              : `导读（${guideSectionCount} 章）`
+            : '导读'
+        }
         data-testid="tab-guide"
       >
-        <BookOpen size={12} className={isGuideActive ? 'accent-icon' : 'muted-icon'} />
-        <span>Guide 导读</span>
-        {guideSectionCount !== null && (
-          <span
-            className={`tab-count-pill ${guideIsStale ? 'stale' : ''}`}
-            title={
-              guideIsStale
-                ? `${guideSectionCount} 章（导读后有新改动）`
-                : `${guideSectionCount} 章`
-            }
-            data-testid="tab-guide-count"
-          >
-            {guideSectionCount}
-          </span>
-        )}
+        <span>导读</span>
       </button>
 
       <button
         type="button"
         role="tab"
         aria-selected={isAllActive}
-        className={`tab-item pinned ${isAllActive ? 'active' : ''}`}
+        className={`vs-tab ${isAllActive ? 'active' : ''}`}
         onClick={() => onSelectStreamMode('all')}
         data-testid="tab-all-changes"
       >
-        <Layers size={12} className="muted-icon" />
-        <span>All changes</span>
+        <span>全部变更</span>
       </button>
 
       {openFileTabs.map((fileId) => {
@@ -83,7 +80,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
             role="tab"
             aria-selected={isActive}
             tabIndex={0}
-            className={`tab-item ${isActive ? 'active' : ''}`}
+            className={`vs-tab vs-file-tab ${isActive ? 'active' : ''}`}
             onClick={() => onSelectFocusedTab(fileId)}
             onMouseDown={(e) => {
               if (e.button === 1) {
@@ -100,14 +97,15 @@ export const TabStrip: React.FC<TabStripProps> = ({
             title={file.prefixedPath}
             data-testid={`tab-file-${fileId}`}
           >
-            <Diff size={12} className="muted-icon" />
-            <span className="tab-label">
-              {labelPrefix && <span className="tab-repo-prefix">{labelPrefix}</span>}
-              <span className="tab-basename">{baseName}</span>
+            <span className="vs-file-tab-label">
+              {labelPrefix && (
+                <span className="vs-file-tab-repo">{labelPrefix}</span>
+              )}
+              <span>{baseName}</span>
             </span>
             <button
               type="button"
-              className="tab-close-btn"
+              className="vs-tab-close-btn"
               onClick={(e) => {
                 e.stopPropagation();
                 onCloseFocusedTab(fileId);

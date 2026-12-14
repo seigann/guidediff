@@ -12,8 +12,9 @@ type ProseBlock =
 /**
  * Render restricted inline formatting ONLY: `code` and **bold**.
  * Never generates links, images, or raw HTML.
+ * Reused across Guide intent, chapter overview, file summaries, and comment bodies.
  */
-function renderInline(text: string): React.ReactNode[] {
+export function renderInlineProse(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
   let lastIndex = 0;
@@ -27,7 +28,7 @@ function renderInline(text: string): React.ReactNode[] {
     const token = match[0];
     if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
       nodes.push(
-        <code key={`c-${keyIdx++}`} className="guide-inline-code">
+        <code key={`c-${keyIdx++}`} className="vs-code">
           {token.slice(1, -1)}
         </code>,
       );
@@ -134,51 +135,63 @@ interface SafeGuideProseProps {
 
 /**
  * Strictly React-rendered restricted Markdown subset for Guide chapter overviews.
- * Supports ONLY <p>, <ul>/<li>, <strong>, <code>, <pre><code>, and [!IMPORTANT]/[!WARNING] callouts.
+ * Supports ONLY <p>, <ul>/<li>, <strong>, <code>, <pre><code>, and warm editorial callouts.
  */
 export const SafeGuideProse: React.FC<SafeGuideProseProps> = ({ content }) => {
   const blocks = React.useMemo(() => parseRestrictedProse(content), [content]);
 
   return (
-    <div className="guide-prose">
+    <div className="vs-prose">
       {blocks.map((block, idx) => {
         if (block.kind === 'paragraph') {
-          return (
-            <p key={idx} className="guide-prose-p">
-              {renderInline(block.text)}
-            </p>
-          );
+          return <p key={idx}>{renderInlineProse(block.text)}</p>;
         }
         if (block.kind === 'list') {
           return (
-            <ul key={idx} className="guide-prose-ul">
+            <ul key={idx} className="vs-prose-ul">
               {block.items.map((item, j) => (
-                <li key={j}>{renderInline(item)}</li>
+                <li key={j}>{renderInlineProse(item)}</li>
               ))}
             </ul>
           );
         }
         if (block.kind === 'code') {
           return (
-            <pre key={idx} className="guide-prose-pre">
+            <pre key={idx} className="vs-prose-pre">
               <code>{block.text}</code>
             </pre>
           );
         }
+
+        const defaultLead = block.tone === 'warning' ? '注意核对' : '重点核对';
+        const firstLine = block.lines[0] ?? '';
+        const explicitLeadMatch = firstLine.match(
+          /^(重点核对|重点关注|注意核对|注意事项|特别注意|注意|提示)\s*[：:]?\s*(.*)$/,
+        );
+        const leadLabel = explicitLeadMatch ? explicitLeadMatch[1] : defaultLead;
+        const normalizedLines =
+          explicitLeadMatch && block.lines.length > 0
+            ? [explicitLeadMatch[2], ...block.lines.slice(1)]
+            : block.lines;
+
         return (
-          <div key={idx} className={`guide-callout ${block.tone}`}>
-            <div className="guide-callout-header">
-              {block.tone === 'warning' ? (
-                <AlertTriangle size={12} />
+          <div key={idx} className={`vs-callout ${block.tone}`}>
+            {block.tone === 'warning' ? (
+              <AlertTriangle size={15} className="vs-callout-ico" />
+            ) : (
+              <Info size={15} className="vs-callout-ico" />
+            )}
+            <div className="vs-callout-content">
+              {normalizedLines.length === 0 ? (
+                <span className="vs-callout-lead">{leadLabel}</span>
               ) : (
-                <Info size={12} />
+                normalizedLines.map((line, k) => (
+                  <p key={k}>
+                    {k === 0 && <span className="vs-callout-lead">{leadLabel}</span>}
+                    {renderInlineProse(line)}
+                  </p>
+                ))
               )}
-              <span>{block.tone === 'warning' ? 'WARNING' : 'IMPORTANT'}</span>
-            </div>
-            <div className="guide-callout-body">
-              {block.lines.map((line, k) => (
-                <p key={k}>{renderInline(line)}</p>
-              ))}
             </div>
           </div>
         );

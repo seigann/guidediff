@@ -1,18 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
-  Check,
   ChevronDown,
   ChevronRight,
   Copy,
-  Globe,
-  MessageSquare,
-  Pencil,
-  Plus,
   RefreshCw,
   Send,
   Terminal,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -37,6 +31,14 @@ import type {
   WorkspaceTopology,
 } from '../../shared/types.js';
 import { deliverNotes, fetchOrcaTargets } from '../api.js';
+import {
+  COMMENT_TAGS,
+  encodeCommentTag,
+  getCommentTagMeta,
+  parseCommentTag,
+  type CommentIntentTag,
+} from '../commentTags.js';
+import { renderInlineProse } from './SafeGuideProse.js';
 
 export type RightDrawerTab = 'comments' | 'deliver';
 
@@ -80,10 +82,12 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   onDelivered,
 }) => {
   const [globalComposerOpen, setGlobalComposerOpen] = useState(false);
+  const [globalTag, setGlobalTag] = useState<CommentIntentTag>('');
   const [globalBody, setGlobalBody] = useState('');
   const [savingGlobal, setSavingGlobal] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTag, setEditTag] = useState<CommentIntentTag>('');
   const [editBody, setEditBody] = useState('');
 
   // Orca delivery state
@@ -92,7 +96,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   const [selectedKey, setSelectedKey] = useState('');
   const [botChatModes, setBotChatModes] = useState<Record<string, 'home' | 'new'>>({});
   const [headerNote, setHeaderNote] = useState('');
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(true);
   const [includeGuideSync, setIncludeGuideSync] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +129,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     });
   }, [unsent, topology.mode, topology.displayName, headerNote, guide, wsPath, scope, cliBin]);
 
-  // Non-Orca Agent export respects the user-toggleable guide sync switch (default ON when a Guide exists)
+  // Non-Orca Agent export respects the user-toggleable guide sync switch
   const formattedAgentExport = useMemo(() => {
     return formatReviewNotes(unsent, {
       isMultiRepo: topology.mode === 'multi-repo',
@@ -154,37 +158,16 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     [targets, ownerSessionId],
   );
 
-  const groupedComments = useMemo(() => {
-    const globalList: ReviewComment[] = [];
-    const byFile = new Map<
-      string,
-      { repoName: string; prefixedPath: string; items: ReviewComment[] }
-    >();
-
-    for (const c of comments) {
-      if (isGlobalComment(c)) {
-        globalList.push(c);
-        continue;
-      }
-      const key = `${c.repoId}:${c.filePath}`;
-      let entry = byFile.get(key);
-      if (!entry) {
-        entry = { repoName: c.repoName, prefixedPath: c.prefixedPath, items: [] };
-        byFile.set(key, entry);
-      }
-      entry.items.push(c);
-    }
-
-    for (const entry of byFile.values()) {
-      entry.items.sort((a, b) => a.startLine - b.startLine);
-    }
-
-    return {
-      globalList,
-      fileGroups: Array.from(byFile.entries()).sort((a, b) =>
-        a[1].prefixedPath.localeCompare(b[1].prefixedPath),
-      ),
-    };
+  const sortedComments = useMemo(() => {
+    return [...comments].sort((a, b) => {
+      const ag = isGlobalComment(a) ? 0 : 1;
+      const bg = isGlobalComment(b) ? 0 : 1;
+      if (ag !== bg) return ag - bg;
+      const pathCmp = a.prefixedPath.localeCompare(b.prefixedPath);
+      if (pathCmp !== 0) return pathCmp;
+      if (a.startLine !== b.startLine) return a.startLine - b.startLine;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
   }, [comments]);
 
   const loadTargets = useCallback(async (targetWs: string) => {
@@ -205,7 +188,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     }
   }, []);
 
-  // Unconditionally reset target cache and selection on workspace switch (prevents cross-workspace bleed)
+  // Unconditionally reset target cache and selection on workspace switch
   useEffect(() => {
     loadSeqRef.current += 1;
     fetchedWsRef.current = null;
@@ -216,12 +199,10 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     setLoadingTargets(false);
   }, [wsPath]);
 
-  // Re-evaluate default target when scope or paired ownerSessionId changes
   useEffect(() => {
     userOverriddenRef.current = false;
   }, [scope, ownerSessionId]);
 
-  // Fetch targets when opening deliver tab for a new workspace (only when Orca is available)
   useEffect(() => {
     if (
       open &&
@@ -235,7 +216,6 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
     }
   }, [open, activeTab, wsPath, orcaAvailable, loadTargets]);
 
-  // Apply unified 3-tier default target resolution unless user explicitly overrode with a still-valid target
   useEffect(() => {
     if (!targets) return;
     if (userOverriddenRef.current && isTargetKeyStillValid(targets, selectedKey)) {
@@ -283,11 +263,13 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   };
 
   const handleSaveGlobal = async () => {
-    if (!globalBody.trim() || savingGlobal) return;
+    const encoded = encodeCommentTag(globalTag, globalBody);
+    if (!encoded || savingGlobal) return;
     setSavingGlobal(true);
     try {
-      await onCreateGlobalComment(globalBody.trim());
+      await onCreateGlobalComment(encoded);
       setGlobalBody('');
+      setGlobalTag('');
       setGlobalComposerOpen(false);
     } finally {
       setSavingGlobal(false);
@@ -308,7 +290,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
       });
       onDelivered(
         res.comments,
-        `已发送 ${res.deliveredCount} 条备注至 ${res.targetLabel}`,
+        `已发送 ${res.deliveredCount} 条批注至 ${res.targetLabel}`,
       );
       onChangeTab('comments');
     } catch (err) {
@@ -321,109 +303,89 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
   const deliverBtnLabel = sending
     ? '发送中...'
     : selectedTarget?.type === 'session'
-      ? '发送给会话'
+      ? `发送到 Orca (${unsent.length})`
       : selectedTarget?.type === 'bot'
-        ? '发送给 Bot'
+        ? `发送给 Bot (${unsent.length})`
         : '选择目标后发送';
 
   const renderCommentItem = (c: ReviewComment) => {
     const unsentFlag = isCommentUnsent(c);
     const isGlobal = isGlobalComment(c);
     const isFile = isFileLevelComment(c);
+    const { baseName } = splitPathParts(c.filePath);
+    const title = isGlobal ? '全局评审意见' : baseName;
     const loc = isGlobal
-      ? '全局'
+      ? '全局意见'
       : isFile
-        ? '文件'
+        ? '文件级'
         : c.startLine === c.endLine
           ? `L${c.startLine}`
-          : `L${c.startLine}–${c.endLine}`;
+          : `L${c.startLine}–L${c.endLine}`;
+    const sideHint = !isGlobal && !isFile && c.side === 'old' ? ' 旧' : '';
     const isEditing = editingId === c.id;
+    const parsed = parseCommentTag(c.body);
+    const tagMeta = getCommentTagMeta(parsed.tag);
 
-    return (
-      <div
-        key={c.id}
-        className="drawer-comment-item"
-        onClick={() => {
-          if (!isGlobal && !isEditing) onJumpToComment(c);
-        }}
-        data-testid={`drawer-comment-${c.id}`}
-      >
-        <div className="drawer-comment-top">
-          <div className="drawer-comment-badges">
-            <span className="drawer-loc-tag">
-              {loc}
-              {!isGlobal && !isFile && c.side === 'old' ? ' old' : ''}
+    if (isEditing) {
+      return (
+        <div
+          key={c.id}
+          className="vs-composer"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="vs-composer-top">
+            <span className="vs-composer-loc">
+              {title} · {loc}
             </span>
-            {unsentFlag ? (
-              <span className="chip-accent">待发送</span>
-            ) : (
-              <span className="chip-success">
-                <Check size={9} />
-                已发送
-              </span>
-            )}
+            <div className="vs-composer-tags">
+              {COMMENT_TAGS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  className={`vs-tag-chip ${editTag === t.key ? `active ${t.cls}` : ''}`}
+                  onClick={() =>
+                    setEditTag((prev) => (prev === t.key ? '' : t.key))
+                  }
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div
-            className="drawer-comment-actions"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {!isEditing && (
+          <textarea
+            value={editBody}
+            onChange={(e) => setEditBody(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                const encoded = encodeCommentTag(editTag, editBody);
+                if (encoded) {
+                  void onEditComment(c.id, encoded).then(() => setEditingId(null));
+                }
+              } else if (e.key === 'Escape') {
+                setEditingId(null);
+              }
+            }}
+            autoFocus
+          />
+          <div className="vs-composer-foot">
+            <span />
+            <div className="vs-composer-btns">
               <button
                 type="button"
-                className="micro-icon-btn"
-                onClick={() => {
-                  setEditingId(c.id);
-                  setEditBody(c.body);
-                }}
-                title="编辑"
-              >
-                <Pencil size={11} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="micro-icon-btn"
-              onClick={() => onCopyFormatted(c.body)}
-              title="复制"
-            >
-              <Copy size={11} />
-            </button>
-            <button
-              type="button"
-              className="micro-icon-btn danger"
-              onClick={() => onDeleteComment(c.id)}
-              title="删除"
-            >
-              <Trash2 size={11} />
-            </button>
-          </div>
-        </div>
-
-        {isEditing ? (
-          <div
-            className="inline-edit-wrap"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <textarea
-              className="composer-textarea"
-              value={editBody}
-              onChange={(e) => setEditBody(e.target.value)}
-              autoFocus
-            />
-            <div className="composer-footer-right">
-              <button
-                type="button"
-                className="btn btn-xs"
+                className="vs-btn-ghost"
                 onClick={() => setEditingId(null)}
               >
                 取消
               </button>
               <button
                 type="button"
-                className="btn btn-primary btn-xs"
+                className="vs-btn-primary"
                 disabled={!editBody.trim()}
                 onClick={async () => {
-                  await onEditComment(c.id, editBody.trim());
+                  const encoded = encodeCommentTag(editTag, editBody);
+                  if (!encoded) return;
+                  await onEditComment(c.id, encoded);
                   setEditingId(null);
                 }}
               >
@@ -431,89 +393,140 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
               </button>
             </div>
           </div>
-        ) : (
-          <div className="drawer-comment-body">{c.body}</div>
-        )}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={c.id}
+        className="vs-drawer-item"
+        onClick={() => {
+          if (!isGlobal) onJumpToComment(c);
+        }}
+        title={isGlobal ? '全局评审意见' : `${c.prefixedPath} (${loc})`}
+        data-testid={`drawer-comment-${c.id}`}
+      >
+        <div className="vs-drawer-item-top">
+          <span className="vs-drawer-item-head-left">
+            {tagMeta && (
+              <span className={`vs-cmt-tag ${tagMeta.cls}`}>{tagMeta.label}</span>
+            )}
+            <span className="vs-drawer-item-file">{title}</span>
+            <span className="vs-cmt-loc">
+              {loc}
+              {sideHint}
+            </span>
+          </span>
+          <span className={`vs-cmt-state ${!unsentFlag ? 'sent' : ''}`}>
+            {unsentFlag ? '待发' : '已发送'}
+          </span>
+        </div>
+
+        <div className="vs-drawer-item-body">{renderInlineProse(parsed.text)}</div>
+
+        <div
+          className="vs-drawer-item-foot"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="vs-cmt-op-btn"
+            onClick={() => {
+              setEditingId(c.id);
+              setEditTag(parsed.tag);
+              setEditBody(parsed.text);
+            }}
+          >
+            编辑
+          </button>
+          <button
+            type="button"
+            className="vs-cmt-op-btn"
+            onClick={() => onCopyFormatted(c.body)}
+          >
+            复制
+          </button>
+          <button
+            type="button"
+            className="vs-cmt-op-btn danger"
+            onClick={() => void onDeleteComment(c.id)}
+          >
+            删除
+          </button>
+        </div>
       </div>
     );
   };
 
   return (
-    <aside className="right-drawer" data-testid="right-drawer">
-      <div className="right-drawer-header">
-        <div className="right-drawer-tabs" role="tablist">
+    <aside className="vs-drawer" data-testid="right-drawer">
+      <div className="vs-drawer-head">
+        <div className="vs-drawer-tabs" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'comments'}
-            className={`drawer-tab-btn ${activeTab === 'comments' ? 'active' : ''}`}
+            className={`vs-drawer-tab ${activeTab === 'comments' ? 'active' : ''}`}
             onClick={() => onChangeTab('comments')}
             data-testid="drawer-tab-comments"
           >
-            <MessageSquare size={12} />
-            <span>批注清单</span>
-            {comments.length > 0 && (
-              <span className="drawer-tab-count">{comments.length}</span>
-            )}
+            批注清单 ({comments.length})
           </button>
 
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'deliver'}
-            className={`drawer-tab-btn ${activeTab === 'deliver' ? 'active' : ''}`}
+            className={`vs-drawer-tab ${activeTab === 'deliver' ? 'active' : ''}`}
             onClick={() => onChangeTab('deliver')}
             data-testid="drawer-tab-deliver"
           >
-            <Send size={12} />
-            <span>{effectiveOrcaAvailable ? '发送到 Orca' : '发送给 Agent'}</span>
-            {unsent.length > 0 && (
-              <span className="drawer-tab-count accent">{unsent.length}</span>
-            )}
+            {effectiveOrcaAvailable ? '发送到 Orca' : '发送给 Agent'}
           </button>
         </div>
 
         <button
           type="button"
-          className="micro-icon-btn"
+          className="vs-icon-btn"
           onClick={onClose}
-          title="收起右侧抽屉 (Mod+.)"
+          title="关闭抽屉 (Mod+.)"
           aria-label="关闭右侧抽屉"
         >
-          <X size={14} />
+          <X size={13} strokeWidth={1.6} />
         </button>
       </div>
 
       {activeTab === 'comments' ? (
         <>
-          <div className="right-drawer-body">
-            <div className="global-comment-header">
-              <span className="drawer-section-heading">
-                <Globe size={11} />
-                全局评审意见
-              </span>
-              <button
-                type="button"
-                className="composer-link-btn"
-                onClick={() => setGlobalComposerOpen((v) => !v)}
-                data-testid="add-global-comment-btn"
-              >
-                <Plus size={11} />
-                全局备注
-              </button>
-            </div>
-
-            {globalComposerOpen && (
-              <div className="global-composer-box">
+          <div className="vs-drawer-body">
+            {globalComposerOpen ? (
+              <div className="vs-composer">
+                <div className="vs-composer-top">
+                  <span className="vs-composer-loc">全局审阅意见</span>
+                  <div className="vs-composer-tags">
+                    {COMMENT_TAGS.map((t) => (
+                      <button
+                        key={t.key}
+                        type="button"
+                        className={`vs-tag-chip ${globalTag === t.key ? `active ${t.cls}` : ''}`}
+                        onClick={() =>
+                          setGlobalTag((prev) => (prev === t.key ? '' : t.key))
+                        }
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <textarea
-                  className="composer-textarea"
                   placeholder="输入整体评审结论、跨文件架构建议..."
                   value={globalBody}
                   onChange={(e) => setGlobalBody(e.target.value)}
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                       e.preventDefault();
-                      handleSaveGlobal();
+                      void handleSaveGlobal();
                     } else if (e.key === 'Escape') {
                       setGlobalComposerOpen(false);
                     }
@@ -521,82 +534,72 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                   autoFocus
                   data-testid="global-comment-textarea"
                 />
-                <div className="composer-footer-right">
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    onClick={() => setGlobalComposerOpen(false)}
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-xs"
-                    disabled={savingGlobal || !globalBody.trim()}
-                    onClick={handleSaveGlobal}
-                    data-testid="save-global-comment-btn"
-                  >
-                    保存
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {groupedComments.globalList.length > 0 && (
-              <div className="drawer-file-group">
-                {groupedComments.globalList.map(renderCommentItem)}
-              </div>
-            )}
-
-            {comments.length === 0 && !globalComposerOpen && (
-              <div className="drawer-empty">
-                <p>暂无批注</p>
-                <span>悬停任意代码行点击 + 或拖拽多行号即可添加行级备注。</span>
-              </div>
-            )}
-
-            {groupedComments.fileGroups.map(([key, group]) => {
-              const { dirPrefix, baseName } = splitPathParts(group.prefixedPath);
-              return (
-                <div key={key} className="drawer-file-group">
-                  <div className="drawer-file-group-title" title={group.prefixedPath}>
-                    {dirPrefix && <span className="file-path-dir">{dirPrefix}</span>}
-                    <span className="file-path-base">{baseName}</span>
+                <div className="vs-composer-foot">
+                  <span />
+                  <div className="vs-composer-btns">
+                    <button
+                      type="button"
+                      className="vs-btn-ghost"
+                      onClick={() => setGlobalComposerOpen(false)}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      className="vs-btn-primary"
+                      disabled={savingGlobal || !globalBody.trim()}
+                      onClick={() => void handleSaveGlobal()}
+                      data-testid="save-global-comment-btn"
+                    >
+                      添加批注
+                    </button>
                   </div>
-                  {group.items.map(renderCommentItem)}
                 </div>
-              );
-            })}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="vs-btn-ghost vs-add-global-btn"
+                onClick={() => setGlobalComposerOpen(true)}
+                data-testid="add-global-comment-btn"
+              >
+                + 添加全局评审意见
+              </button>
+            )}
+
+            {sortedComments.length === 0 && !globalComposerOpen && (
+              <div className="vs-drawer-empty">
+                暂无批注。划选代码右键，或悬停行号点击 + 即可添加。
+              </div>
+            )}
+
+            {sortedComments.map(renderCommentItem)}
           </div>
 
-          <div className="right-drawer-footer">
+          <div className="vs-drawer-foot">
             <button
               type="button"
-              className="btn btn-xs"
+              className="vs-btn-ghost"
               disabled={!formattedCopyText}
               onClick={() => onCopyFormatted(formattedCopyText)}
               data-testid="copy-feedback-btn"
             >
-              <Copy size={12} />
-              复制备注
+              复制全部
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-xs"
+              className="vs-btn-primary"
               disabled={unsent.length === 0}
               onClick={() => onChangeTab('deliver')}
               data-testid="go-deliver-btn"
             >
-              <Send size={12} />
-              {effectiveOrcaAvailable
-                ? `发送到 Orca (${unsent.length})`
-                : `发送给 Agent (${unsent.length})`}
+              预览并发送 ({unsent.length})
             </button>
           </div>
         </>
       ) : !effectiveOrcaAvailable ? (
         <>
-          <div className="right-drawer-body" data-testid="agent-export-panel">
+          <div className="vs-drawer-body" data-testid="agent-export-panel">
             <div className="deliver-toolbar">
               <span className="drawer-section-heading">
                 导出批注给 Coding Agent（{unsent.length} 条待发送）
@@ -617,7 +620,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             {guide && (
               <div className="deliver-sync-toggle" data-testid="guide-sync-toggle-row">
                 <span className="deliver-sync-toggle-label">
-                  附带导读同轮同步指令 <code>[guidediff-pair]</code>
+                  附带导读同轮同步指令 <code className="vs-code">[guidediff-pair]</code>
                 </span>
                 <button
                   type="button"
@@ -632,16 +635,16 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
 
             <div className="deliver-section">
               <div className="drawer-section-heading">格式化批注预览</div>
-              <pre className="preview-box preview-box-tall" data-testid="notes-preview">
-                {formattedAgentExport || '当前没有待发送的备注。'}
+              <pre className="vs-md-preview" data-testid="notes-preview">
+                {formattedAgentExport || '当前没有待发送的批注。'}
               </pre>
             </div>
           </div>
 
-          <div className="right-drawer-footer">
+          <div className="vs-drawer-foot">
             <button
               type="button"
-              className="btn btn-primary btn-xs drawer-full-btn"
+              className="vs-btn-primary drawer-full-btn"
               disabled={!formattedAgentExport}
               onClick={() => onCopyFormatted(formattedAgentExport)}
               data-testid="copy-for-agent-btn"
@@ -653,14 +656,14 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
         </>
       ) : (
         <>
-          <div className="right-drawer-body">
+          <div className="vs-drawer-body">
             <div className="deliver-toolbar">
               <span className="drawer-section-heading">
-                选择投递目标（{unsent.length} 条待发送）
+                投递目标（{unsent.length} 条待发送）
               </span>
               <button
                 type="button"
-                className="micro-icon-btn"
+                className="vs-icon-btn"
                 onClick={() => {
                   fetchedWsRef.current = wsPath;
                   void loadTargets(wsPath);
@@ -677,7 +680,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
 
             {targets && !targets.orcaAvailable && (
               <div className="alert-box amber">
-                当前未检测到本地 Orca 运行时，可点击底部「复制备注」直接粘贴给 Agent。
+                当前未检测到本地 Orca 运行时，可点击底部「复制 Markdown」直接粘贴给 Agent。
               </div>
             )}
 
@@ -726,7 +729,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                               className="chip-accent"
                               data-testid="badge-paired-session"
                             >
-                              已配对会话
+                              已配对
                             </span>
                           )}
                           {!isPaired && s.matchesWorkspace && (
@@ -734,7 +737,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                               className="chip-success"
                               data-testid="badge-workspace-session"
                             >
-                              当前工作区会话
+                              当前工作区
                             </span>
                           )}
                           <span className="chip-subtle">{s.agent}</span>
@@ -850,37 +853,36 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
                 <span>
                   {guide
                     ? '投递正文预览（已配对：自动附导读同步指令）'
-                    : 'Markdown 预览（去重仅含待发送）'}
+                    : 'Markdown 预览（仅含待发送）'}
                 </span>
               </button>
               {previewOpen && (
-                <pre className="preview-box" data-testid="notes-preview">
-                  {formattedDeliverPreview || '当前没有待发送的备注。'}
+                <pre className="vs-md-preview" data-testid="notes-preview">
+                  {formattedDeliverPreview || '当前没有待发送的批注。'}
                 </pre>
               )}
             </div>
           </div>
 
-          <div className="right-drawer-footer">
+          <div className="vs-drawer-foot">
             <button
               type="button"
-              className="btn btn-xs"
+              className="vs-btn-ghost"
               disabled={!formattedCopyText}
               onClick={() => onCopyFormatted(formattedCopyText)}
               data-testid="deliver-copy-feedback-btn"
             >
-              <Copy size={12} />
-              复制备注
+              复制 Markdown
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-xs"
+              className="vs-btn-primary"
               disabled={!selectedTarget || unsent.length === 0 || sending}
-              onClick={handleDeliver}
+              onClick={() => void handleDeliver()}
               data-testid="confirm-deliver-btn"
             >
               <Send size={12} />
-              {deliverBtnLabel}
+              <span>{deliverBtnLabel}</span>
             </button>
           </div>
         </>

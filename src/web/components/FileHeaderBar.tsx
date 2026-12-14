@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Circle,
-  ExternalLink,
-  MessageSquarePlus,
-} from 'lucide-react';
+import { ChevronDown, ExternalLink, MessageSquare } from 'lucide-react';
 import type { DiffFileSummary, FocusedFileViewMode } from '../../shared/types.js';
 import { splitPathParts } from '../../shared/fileTree.js';
 
@@ -15,6 +8,7 @@ interface FileHeaderBarProps {
   mode: 'stream' | 'focused';
   isCollapsed?: boolean;
   isActive?: boolean;
+  isDrifted?: boolean;
   focusedViewMode?: FocusedFileViewMode;
   commentCount: number;
   onToggleCollapse?: () => void;
@@ -36,7 +30,7 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
   file,
   mode,
   isCollapsed = false,
-  isActive = false,
+  isDrifted = false,
   focusedViewMode = 'diff',
   commentCount,
   onToggleCollapse,
@@ -46,61 +40,58 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
   onAddFileComment,
 }) => {
   const { dirPrefix, baseName } = splitPathParts(file.prefixedPath);
+  const cleanDir = dirPrefix.replace(/\/$/, '');
   const isViewed = file.viewedStatus === 'viewed';
   const isChangedSinceViewed = file.viewedStatus === 'changed-since-viewed';
   const statusTag = STATUS_TAG[file.status];
 
   return (
     <div
-      className={`file-header-bar ${isCollapsed ? 'collapsed' : ''} ${isActive ? 'active' : ''}`}
+      className={`vs-file-bar ${mode === 'focused' ? 'is-focused-mode' : ''}`}
+      onClick={mode === 'stream' ? onToggleCollapse : undefined}
       data-testid={`file-header-${file.id}`}
     >
-      <div className="file-header-left">
-        {mode === 'stream' && onToggleCollapse && (
-          <button
-            type="button"
-            className="file-collapse-btn"
-            onClick={onToggleCollapse}
-            title={isCollapsed ? '展开文件 (X)' : '折叠文件 (X)'}
-            aria-expanded={!isCollapsed}
-          >
-            {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-          </button>
-        )}
-
-        <div
-          className="file-path-display"
-          title={file.prefixedPath}
-          onClick={mode === 'stream' ? onToggleCollapse : undefined}
-        >
-          {dirPrefix && <span className="file-path-dir">{dirPrefix}</span>}
-          <span className="file-path-base">{baseName}</span>
-        </div>
-
-        {file.oldPath && file.oldPath !== file.path && (
-          <span className="file-rename-from" title={`原路径: ${file.oldPath}`}>
-            ← {file.oldPath}
+      <div className="vs-file-bar-left" title={file.prefixedPath}>
+        {mode === 'stream' && (
+          <span className="vs-file-chev" aria-hidden="true">
+            <ChevronDown size={13} strokeWidth={1.6} />
           </span>
         )}
 
-        <span className="file-header-stats">
-          {file.additions > 0 && <span className="stat-add">+{file.additions}</span>}
-          {file.deletions > 0 && <span className="stat-del">−{file.deletions}</span>}
-          {statusTag && (
-            <span className={`file-status-letter status-${file.status}`}>
-              {statusTag}
+        <span className="vs-file-name">{baseName}</span>
+
+        {(!isCollapsed || mode === 'focused') && cleanDir && (
+          <span className="vs-file-path">{cleanDir}</span>
+        )}
+
+        {(!isCollapsed || mode === 'focused') &&
+          file.oldPath &&
+          file.oldPath !== file.path && (
+            <span className="vs-file-rename" title={`原路径: ${file.oldPath}`}>
+              ← {file.oldPath}
             </span>
           )}
-        </span>
 
-        {isChangedSinceViewed && (
-          <span className="chip-amber" title="上次标已阅后该文件有新改动">
-            已阅后有新改动
-          </span>
+        {statusTag && (
+          <span className={`vs-file-status status-${file.status}`}>{statusTag}</span>
+        )}
+
+        {(isDrifted || isChangedSinceViewed) && !isViewed && (
+          <span
+            className="vs-file-drift-dot"
+            title={
+              isChangedSinceViewed
+                ? '上次标已阅后该文件有新改动'
+                : '导读生成后该文件有新改动'
+            }
+          />
         )}
       </div>
 
-      <div className="file-header-right">
+      <div
+        className="vs-file-bar-right"
+        onClick={(e) => e.stopPropagation()}
+      >
         {mode === 'focused' && onChangeFocusedViewMode && (
           <div
             className="mini-segmented"
@@ -138,35 +129,39 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
         {mode === 'stream' && onOpenFocusedTab && (
           <button
             type="button"
-            className="header-action-icon"
+            className="vs-file-open-btn"
             onClick={onOpenFocusedTab}
             title="在独立聚焦标签中打开（支持 Diff / Current / Original）"
             data-testid={`open-tab-${file.id}`}
           >
-            <ExternalLink size={13} />
+            <ExternalLink size={12} strokeWidth={1.5} />
           </button>
         )}
 
+        <span className="vs-delta">
+          {file.additions > 0 && <span className="vs-add-txt">+{file.additions}</span>}
+          {file.deletions > 0 && <span className="vs-del-txt">−{file.deletions}</span>}
+        </span>
+
         <button
           type="button"
-          className={`viewed-pill ${isViewed ? 'checked' : ''}`}
-          onClick={onToggleViewed}
-          title={isViewed ? '取消已阅 (V)' : '标记已阅 (V)'}
-          data-testid={`header-viewed-${file.id}`}
+          className={`vs-file-cmt-btn ${commentCount > 0 ? 'has-comments' : ''}`}
+          onClick={onAddFileComment}
+          title="添加文件级批注"
+          data-testid={`file-comment-btn-${file.id}`}
         >
-          {isViewed ? <CheckCircle2 size={13} /> : <Circle size={13} />}
-          <span>Viewed</span>
+          <MessageSquare size={12.5} strokeWidth={1.45} />
+          {commentCount > 0 && <span>{commentCount}</span>}
         </button>
 
         <button
           type="button"
-          className={`header-action-icon ${commentCount > 0 ? 'has-count' : ''}`}
-          onClick={onAddFileComment}
-          title="添加文件级备注 (C)"
-          data-testid={`file-comment-btn-${file.id}`}
+          className={`vs-check-btn ${isViewed ? 'checked' : ''}`}
+          onClick={onToggleViewed}
+          title={isViewed ? '取消已阅' : '标记已阅'}
+          data-testid={`header-viewed-${file.id}`}
         >
-          <MessageSquarePlus size={13} />
-          {commentCount > 0 && <span className="tiny-count">{commentCount}</span>}
+          {isViewed ? '✓ 已阅' : '标记已阅'}
         </button>
       </div>
     </div>

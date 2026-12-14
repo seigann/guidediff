@@ -27,10 +27,11 @@ import {
   updateComment,
 } from './api.js';
 import { DiffCanvas } from './components/DiffCanvas.js';
+import type { FlashLineTarget } from './components/PierreDiffView.js';
 import { QuickOpenModal } from './components/QuickOpenModal.js';
 import { RightDrawer, type RightDrawerTab } from './components/RightDrawer.js';
 import { Sidebar } from './components/Sidebar.js';
-import { TabStrip } from './components/TabStrip.js';
+import { StatusBar } from './components/StatusBar.js';
 import { TopBar } from './components/TopBar.js';
 import { createDiffWorker } from './diffWorker.js';
 import { useReviewPreferences } from './preferences.js';
@@ -53,7 +54,8 @@ function getInitialViewFromUrl(): StreamMode | null {
 }
 
 export const App: React.FC = () => {
-  const { prefs, setTheme, updateDiff, updateList } = useReviewPreferences();
+  const { prefs, setTheme, setGuideReadingMode, updateDiff, updateList } =
+    useReviewPreferences();
 
   const [workspaces, setWorkspaces] = useState<WorkspaceListItem[]>([]);
   const [wsPath, setWsPath] = useState<string>(getInitialWsFromUrl);
@@ -80,8 +82,13 @@ export const App: React.FC = () => {
   const [openFileTabs, setOpenFileTabs] = useState<string[]>([]);
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
 
+  // Guide chapter focus & sidebar outline expand state
+  const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
+  const [expandedTreeChapters, setExpandedTreeChapters] = useState<
+    Record<string, boolean>
+  >({});
+
   const [collapsedCards, setCollapsedCards] = useState<Record<string, boolean>>({});
-  const [collapsedChapters, setCollapsedChapters] = useState<Record<string, boolean>>({});
   const [collapseUndoStack, setCollapseUndoStack] = useState<string[]>([]);
   const [focusedViewModes, setFocusedViewModes] = useState<
     Record<string, FocusedFileViewMode>
@@ -97,6 +104,7 @@ export const App: React.FC = () => {
     nonce: number;
     target: { kind: 'file' | 'chapter'; id: string } | null;
   }>({ nonce: 0, target: null });
+  const [flashLineTarget, setFlashLineTarget] = useState<FlashLineTarget | null>(null);
 
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(
     null,
@@ -168,13 +176,15 @@ export const App: React.FC = () => {
           setWsPath(canonicalWs);
         }
 
-        // Reset chapter collapse state when guide snapshot/version changes
+        // Initialize chapter focus & sidebar expand state when guide snapshot/version changes
         const guideVer = data.guide
-          ? `${data.guide.snapshotDigest}:${data.guide.updatedAt}`
+          ? `${canonicalWs}:${targetScope}:${data.guide.snapshotDigest}:${data.guide.updatedAt}`
           : null;
         if (guideVer !== lastGuideVersionRef.current) {
           lastGuideVersionRef.current = guideVer;
-          setCollapsedChapters({});
+          const firstSecId = data.guide?.sections[0]?.id ?? null;
+          setActiveChapterId(firstSecId);
+          setExpandedTreeChapters(firstSecId ? { [firstSecId]: true } : {});
         }
 
         // Auto-select Guide ONLY on initial workspace load when URL had no ?view param and a guide exists
@@ -239,36 +249,74 @@ export const App: React.FC = () => {
     return map;
   }, [allFiles]);
 
-  // Visible files in the exact visual order of the active stream (chapter order in Guide mode)
+  const navigableGuideChapterIds = useMemo(() => {
+    if (!review?.guide) return [];
+    const ids = review.guide.sections.map((s) => s.id);
+    if (review.guide.unplacedFiles.some((uf) => fileById.has(uf.id))) {
+      ids.push('__unplaced__');
+    }
+    if (review.guide.addedFiles.some((id) => fileById.has(id))) {
+      ids.push('__added__');
+    }
+    return ids;
+  }, [review?.guide, fileById]);
+
+  const activeChapterIndex = useMemo(() => {
+    if (navigableGuideChapterIds.length === 0) return 0;
+    if (!activeChapterId) return 0;
+    const idx = navigableGuideChapterIds.indexOf(activeChapterId);
+    return idx >= 0 ? idx : 0;
+  }, [navigableGuideChapterIds, activeChapterId]);
+
+  // Visible files in the exact visual order of the active stream
   const orderedVisibleFiles = useMemo<DiffFileSummary[]>(() => {
     if (!review) return [];
     if (streamMode === 'guide' && review.guide) {
+      const targetChapterIds =
+        prefs.guideReadingMode === 'chapter'
+          ? [navigableGuideChapterIds[activeChapterIndex]].filter(Boolean)
+          : navigableGuideChapterIds;
+
       const out: DiffFileSummary[] = [];
-      for (const sec of review.guide.sections) {
-        if (collapsedChapters[sec.id]) continue;
-        for (const gf of sec.files) {
-          const live = fileById.get(gf.id);
-          if (!live) continue;
-          if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
-          out.push(live);
+      for (const chId of targetChapterIds) {
+        if (chId === '__unplaced__') {
+          for (const uf of review.guide.unplacedFiles) {
+            const live = fileById.get(uf.id);
+            if (!live) continue;
+            if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
+            out.push(live);
+          }
+        } else if (chId === '__added__') {
+          for (const id of review.guide.addedFiles) {
+            const live = fileById.get(id);
+            if (!live) continue;
+            if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
+            out.push(live);
+          }
+        } else {
+          const sec = review.guide.sections.find((s) => s.id === chId);
+          if (!sec) continue;
+          for (const gf of sec.files) {
+            const live = fileById.get(gf.id);
+            if (!live) continue;
+            if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
+            out.push(live);
+          }
         }
-      }
-      for (const uf of review.guide.unplacedFiles) {
-        const live = fileById.get(uf.id);
-        if (!live) continue;
-        if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
-        out.push(live);
-      }
-      for (const id of review.guide.addedFiles) {
-        const live = fileById.get(id);
-        if (!live) continue;
-        if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
-        out.push(live);
       }
       return out;
     }
     return allFiles.filter((f) => !(onlyUnviewed && f.viewedStatus === 'viewed'));
-  }, [review, streamMode, collapsedChapters, fileById, allFiles, onlyUnviewed]);
+  }, [
+    review,
+    streamMode,
+    prefs.guideReadingMode,
+    navigableGuideChapterIds,
+    activeChapterIndex,
+    fileById,
+    allFiles,
+    onlyUnviewed,
+  ]);
 
   const unsentComments = useMemo(
     () => getUnsentComments(review?.comments ?? []),
@@ -481,32 +529,90 @@ export const App: React.FC = () => {
     }));
   }, []);
 
-  const handleJumpToChapter = useCallback(
+  const handleSelectChapter = useCallback(
     (chapterId: string) => {
       setStreamMode('guide');
       setFocusedFileId(null);
-      setCollapsedChapters((prev) => ({ ...prev, [chapterId]: false }));
+      setActiveChapterId(chapterId);
+      setExpandedTreeChapters(
+        prefs.guideReadingMode === 'chapter'
+          ? { [chapterId]: true }
+          : (prev) => ({ ...prev, [chapterId]: true }),
+      );
       if (effectiveWs) syncUrl(effectiveWs, scope, 'guide');
       setJumpState((prev) => ({
         nonce: prev.nonce + 1,
         target: { kind: 'chapter', id: chapterId },
       }));
     },
-    [effectiveWs, scope, syncUrl],
+    [prefs.guideReadingMode, effectiveWs, scope, syncUrl],
+  );
+
+  const handleClickGuideChapter = useCallback(
+    (chapterId: string) => {
+      if (prefs.guideReadingMode === 'chapter') {
+        if (activeChapterId === chapterId && focusedFileId === null) {
+          setExpandedTreeChapters((prev) => ({
+            ...prev,
+            [chapterId]: !prev[chapterId],
+          }));
+          return;
+        }
+        handleSelectChapter(chapterId);
+      } else {
+        setActiveChapterId(chapterId);
+        setExpandedTreeChapters((prev) => ({ ...prev, [chapterId]: true }));
+        setStreamMode('guide');
+        setFocusedFileId(null);
+        if (effectiveWs) syncUrl(effectiveWs, scope, 'guide');
+        setJumpState((prev) => ({
+          nonce: prev.nonce + 1,
+          target: { kind: 'chapter', id: chapterId },
+        }));
+      }
+    },
+    [
+      prefs.guideReadingMode,
+      activeChapterId,
+      focusedFileId,
+      handleSelectChapter,
+      effectiveWs,
+      scope,
+      syncUrl,
+    ],
+  );
+
+  const handleToggleGuideChapterTree = useCallback((chapterId: string) => {
+    setExpandedTreeChapters((prev) => ({
+      ...prev,
+      [chapterId]: !prev[chapterId],
+    }));
+  }, []);
+
+  const findChapterIdForFile = useCallback(
+    (fileId: string): string | null => {
+      if (!review?.guide) return null;
+      const owner = review.guide.sections.find((s) =>
+        s.files.some((f) => f.id === fileId),
+      );
+      if (owner) return owner.id;
+      if (review.guide.unplacedFiles.some((uf) => uf.id === fileId)) {
+        return '__unplaced__';
+      }
+      if (review.guide.addedFiles.includes(fileId)) {
+        return '__added__';
+      }
+      return null;
+    },
+    [review?.guide],
   );
 
   const handleSelectFileInGuide = useCallback(
-    (fileId: string) => {
-      // Ensure the chapter containing this file is expanded
-      if (review?.guide) {
-        const owner = review.guide.sections.find((s) =>
-          s.files.some((f) => f.id === fileId),
-        );
-        if (owner) {
-          setCollapsedChapters((prev) =>
-            prev[owner.id] ? { ...prev, [owner.id]: false } : prev,
-          );
-        }
+    (fileId: string, chapterId?: string) => {
+      const targetChapter = chapterId ?? findChapterIdForFile(fileId);
+      if (targetChapter) {
+        setActiveChapterId(targetChapter);
+        setExpandedTreeChapters((prev) => ({ ...prev, [targetChapter]: true }));
       }
       setStreamMode('guide');
       setFocusedFileId(null);
@@ -518,7 +624,7 @@ export const App: React.FC = () => {
         target: { kind: 'file', id: fileId },
       }));
     },
-    [review?.guide, effectiveWs, scope, syncUrl],
+    [findChapterIdForFile, effectiveWs, scope, syncUrl],
   );
 
   const handleToggleCollapseCard = useCallback((fileId: string) => {
@@ -530,10 +636,6 @@ export const App: React.FC = () => {
       }
       return { ...prev, [fileId]: nextCollapsed };
     });
-  }, []);
-
-  const handleToggleChapterCollapse = useCallback((chapterId: string) => {
-    setCollapsedChapters((prev) => ({ ...prev, [chapterId]: !prev[chapterId] }));
   }, []);
 
   const allCollapsed = useMemo(() => {
@@ -699,7 +801,7 @@ export const App: React.FC = () => {
       });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('备注已保存');
+      showToast('已添加批注');
     },
     [effectiveWs, review, mutationsDisabled, showToast],
   );
@@ -722,7 +824,7 @@ export const App: React.FC = () => {
       });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('全局备注已保存');
+      showToast('已添加全局批注');
     },
     [effectiveWs, review, mutationsDisabled, showToast],
   );
@@ -734,7 +836,7 @@ export const App: React.FC = () => {
       const res = await updateComment({ ws: effectiveWs, commentId, body });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('备注已更新');
+      showToast('已更新批注');
     },
     [effectiveWs, mutationsDisabled, showToast],
   );
@@ -746,7 +848,7 @@ export const App: React.FC = () => {
       const res = await deleteComment({ ws: effectiveWs, commentId });
       if (reqSeq !== loadSeqRef.current) return;
       setReview((prev) => (prev ? { ...prev, comments: res.comments } : prev));
-      showToast('备注已删除');
+      showToast('已删除批注');
     },
     [effectiveWs, mutationsDisabled, showToast],
   );
@@ -770,14 +872,50 @@ export const App: React.FC = () => {
     [showToast],
   );
 
+  /**
+   * Clicking any comment in the drawer switches to its chapter (in Guide mode),
+   * expands the file card, and scrolls + highlights the target line.
+   */
   const handleJumpToComment = useCallback(
     (comment: ReviewComment) => {
       const targetId = `${comment.repoId}:${comment.filePath}`;
-      if (!fileById.has(targetId)) return;
-      handleOpenFocusedTab(targetId);
-      setFocusedViewModes((prev) => ({ ...prev, [targetId]: 'diff' }));
+      const file = fileById.get(targetId);
+      if (!file) return;
+
+      // Make sure the file is visible even if onlyUnviewed filter was hiding a viewed file
+      if (onlyUnviewed && file.viewedStatus === 'viewed') {
+        setOnlyUnviewed(false);
+      }
+
+      const chapterId = findChapterIdForFile(targetId);
+      if (streamMode === 'guide' && review?.guide && chapterId) {
+        setActiveChapterId(chapterId);
+        setExpandedTreeChapters((prev) => ({ ...prev, [chapterId]: true }));
+        setFocusedFileId(null);
+      } else if (focusedFileId !== null && focusedFileId !== targetId) {
+        setFocusedFileId(null);
+      } else if (focusedFileId === targetId) {
+        setFocusedViewModes((prev) => ({ ...prev, [targetId]: 'diff' }));
+      }
+
+      setActiveFileId(targetId);
+      setCollapsedCards((prev) => ({ ...prev, [targetId]: false }));
+
+      if (comment.endLine > 0) {
+        setFlashLineTarget((prev) => ({
+          fileId: targetId,
+          side: comment.side,
+          line: comment.endLine,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      } else {
+        setJumpState((prev) => ({
+          nonce: prev.nonce + 1,
+          target: { kind: 'file', id: targetId },
+        }));
+      }
     },
-    [fileById, handleOpenFocusedTab],
+    [fileById, onlyUnviewed, findChapterIdForFile, streamMode, review?.guide, focusedFileId],
   );
 
   const handleTriggerFileComment = useCallback((fileId: string) => {
@@ -822,7 +960,7 @@ export const App: React.FC = () => {
     chosen?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, []);
 
-  // Comprehensive keyboard shortcut handler
+  // Preserve existing keyboard shortcuts cleanly (no new single-key shortcuts added)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -974,7 +1112,7 @@ export const App: React.FC = () => {
 
   const highlighterOptions = useMemo(
     () => ({
-      theme: { dark: 'pierre-dark', light: 'pierre-light' } as const,
+      theme: { dark: 'dark-plus', light: 'light-plus' } as const,
       lineDiffType: prefs.diff.lineDiffType,
       langs: [
         'typescript',
@@ -1001,27 +1139,33 @@ export const App: React.FC = () => {
       poolOptions={poolOptions}
       highlighterOptions={highlighterOptions}
     >
-      <div className="app-shell">
+      <div className="vs-app" data-vs-theme={prefs.theme}>
         <TopBar
           workspaces={workspaces}
           currentWsPath={effectiveWs}
           topology={review?.workspace}
-          summary={review?.summary}
           loading={loading}
           sidebarOpen={sidebarOpen}
           rightDrawerOpen={rightDrawerOpen}
+          onlyUnviewed={onlyUnviewed}
           allCollapsed={allCollapsed}
           totalComments={review?.comments.length ?? 0}
           unsentCount={unsentComments.length}
           orcaAvailable={review?.orcaAvailable ?? false}
           theme={prefs.theme}
           diffOptions={prefs.diff}
+          streamMode={streamMode}
+          focusedFileId={focusedFileId}
+          openFileTabs={openFileTabs}
+          guideSectionCount={review?.guide ? review.guide.sections.length : null}
+          guideIsStale={review?.guide?.isStale}
+          fileById={fileById}
+          onSelectStreamMode={handleSelectStreamMode}
+          onSelectFocusedTab={handleSelectFocusedTab}
+          onCloseFocusedTab={handleCloseFocusedTab}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleOnlyUnviewed={() => setOnlyUnviewed((v) => !v)}
           onToggleRightDrawer={() => setRightDrawerOpen((v) => !v)}
-          onOpenDeliveryDrawer={() => {
-            setRightDrawerTab('deliver');
-            setRightDrawerOpen(true);
-          }}
           onOpenQuickOpen={() => setQuickOpenOpen(true)}
           onSelectWorkspace={(nextWs) => {
             initializedViewWsRef.current = null;
@@ -1038,39 +1182,53 @@ export const App: React.FC = () => {
         />
 
         {error ? (
-          <div className="empty-state">
-            <h3 className="error-title">无法加载工作区</h3>
-            <p className="mono-error">{error}</p>
-            <button
-              type="button"
-              className="btn btn-primary btn-xs"
-              onClick={() => wsPath && void loadReview(wsPath, scope)}
-            >
-              重试
-            </button>
+          <div className="vs-workbench sidebar-collapsed">
+            <div className="vs-editor">
+              <div className="empty-state">
+                <h3 className="error-title">无法加载工作区</h3>
+                <p className="mono-error">{error}</p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-xs"
+                  onClick={() => wsPath && void loadReview(wsPath, scope)}
+                >
+                  重试
+                </button>
+              </div>
+            </div>
           </div>
         ) : !review ? (
-          <div className="empty-state">
-            <h3>{loading ? '正在分析工作区差异...' : '请选择一个工作区开始评审'}</h3>
-            <p>支持单仓 Git 仓库 / Worktree 与多仓工作区（含 .orca-task-folder.json 与子目录自动扫描）。</p>
+          <div className="vs-workbench sidebar-collapsed">
+            <div className="vs-editor">
+              <div className="empty-state">
+                <h3>{loading ? '正在分析工作区差异...' : '请选择一个工作区开始评审'}</h3>
+                <p>
+                  支持单仓 Git 仓库 / Worktree 与多仓工作区（含 .orca-task-folder.json
+                  与子目录自动扫描）。
+                </p>
+              </div>
+            </div>
           </div>
         ) : (
-          <div className="workspace-body">
+          <div className={`vs-workbench ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
             {sidebarOpen && (
               <Sidebar
                 topology={review.workspace}
                 repos={review.repos}
                 comments={review.comments}
-                summary={review.summary}
                 scope={scope}
                 streamMode={streamMode}
                 guide={review.guide}
+                guideReadingMode={prefs.guideReadingMode}
+                activeChapterId={
+                  activeChapterId ?? navigableGuideChapterIds[0] ?? null
+                }
                 orcaAvailable={review.orcaAvailable}
                 activeFileId={activeFileId}
                 onlyUnviewed={onlyUnviewed}
                 mutationsDisabled={mutationsDisabled}
                 listOptions={prefs.list}
-                collapsedChapters={collapsedChapters}
+                expandedTreeChapters={expandedTreeChapters}
                 onChangeScope={(nextScope) => {
                   setScope(nextScope);
                   syncUrl(effectiveWs, nextScope, streamMode);
@@ -1079,74 +1237,62 @@ export const App: React.FC = () => {
                 onUpdateListOptions={updateList}
                 onSelectFile={handleOpenFocusedTab}
                 onSelectFileInGuide={handleSelectFileInGuide}
-                onToggleChapterCollapse={handleToggleChapterCollapse}
-                onJumpToChapter={handleJumpToChapter}
+                onClickGuideChapter={handleClickGuideChapter}
+                onToggleGuideChapterTree={handleToggleGuideChapterTree}
                 onSwitchToAllChanges={() => handleSelectStreamMode('all')}
                 onToggleViewed={handleToggleViewed}
               />
             )}
 
-            <div className="main-pane">
-              <TabStrip
-                streamMode={streamMode}
-                focusedFileId={focusedFileId}
-                openFileTabs={openFileTabs}
-                guideSectionCount={review.guide ? review.guide.sections.length : null}
-                guideIsStale={review.guide?.isStale}
-                fileById={fileById}
-                isMultiRepo={review.workspace.mode === 'multi-repo'}
-                onSelectStreamMode={handleSelectStreamMode}
-                onSelectFocusedTab={handleSelectFocusedTab}
-                onCloseFocusedTab={handleCloseFocusedTab}
-              />
-
-              <DiffCanvas
-                workspaceRoot={effectiveWs}
-                scope={review.scope}
-                topology={review.workspace}
-                repos={review.repos}
-                comments={review.comments}
-                guide={review.guide}
-                orcaAvailable={review.orcaAvailable}
-                cliBin={review.cliBin}
-                scanErrors={review.scanErrors}
-                streamMode={streamMode}
-                focusedFileId={focusedFileId}
-                activeFileId={activeFileId}
-                onlyUnviewed={onlyUnviewed}
-                mutationsDisabled={mutationsDisabled}
-                theme={prefs.theme}
-                diffOptions={prefs.diff}
-                autoMarkViewed={prefs.list.autoMarkViewed}
-                collapsedCards={collapsedCards}
-                collapsedChapters={collapsedChapters}
-                focusedViewModes={focusedViewModes}
-                fileCommentNonces={fileCommentNonces}
-                fileContentCache={fileContentCache}
-                jumpNonce={jumpState.nonce}
-                jumpTarget={jumpState.target}
-                canvasContainerRef={canvasContainerRef}
-                onToggleCollapse={handleToggleCollapseCard}
-                onToggleChapterCollapse={handleToggleChapterCollapse}
-                onOpenFocusedTab={handleOpenFocusedTab}
-                onChangeFocusedViewMode={(fileId, mode) =>
-                  setFocusedViewModes((prev) => ({ ...prev, [fileId]: mode }))
-                }
-                onToggleViewed={handleToggleViewed}
-                onAutoMarkViewedFile={handleAutoMarkViewedFile}
-                onTriggerFileComment={handleTriggerFileComment}
-                onLoadLazyDiff={handleLoadLazyDiff}
-                onLoadFileContentSide={handleLoadFileContentSide}
-                onLoadBothSides={handleLoadBothSides}
-                onCreateComment={handleCreateComment}
-                onEditComment={handleEditComment}
-                onDeleteComment={handleDeleteComment}
-                onCopyText={copyTextToClipboard}
-                onRefresh={() => wsPath && void loadReview(wsPath, scope)}
-                registerFileRef={registerFileRef}
-                onActiveFileVisible={(id) => setActiveFileId(id)}
-              />
-            </div>
+            <DiffCanvas
+              workspaceRoot={effectiveWs}
+              scope={review.scope}
+              topology={review.workspace}
+              repos={review.repos}
+              comments={review.comments}
+              guide={review.guide}
+              guideReadingMode={prefs.guideReadingMode}
+              activeChapterId={activeChapterId ?? navigableGuideChapterIds[0] ?? null}
+              orcaAvailable={review.orcaAvailable}
+              cliBin={review.cliBin}
+              scanErrors={review.scanErrors}
+              streamMode={streamMode}
+              focusedFileId={focusedFileId}
+              activeFileId={activeFileId}
+              onlyUnviewed={onlyUnviewed}
+              mutationsDisabled={mutationsDisabled}
+              theme={prefs.theme}
+              diffOptions={prefs.diff}
+              autoMarkViewed={prefs.list.autoMarkViewed}
+              collapsedCards={collapsedCards}
+              focusedViewModes={focusedViewModes}
+              fileCommentNonces={fileCommentNonces}
+              fileContentCache={fileContentCache}
+              jumpNonce={jumpState.nonce}
+              jumpTarget={jumpState.target}
+              flashLineTarget={flashLineTarget}
+              canvasContainerRef={canvasContainerRef}
+              onChangeGuideReadingMode={setGuideReadingMode}
+              onSelectChapter={handleSelectChapter}
+              onToggleCollapse={handleToggleCollapseCard}
+              onOpenFocusedTab={handleOpenFocusedTab}
+              onChangeFocusedViewMode={(fileId, mode) =>
+                setFocusedViewModes((prev) => ({ ...prev, [fileId]: mode }))
+              }
+              onToggleViewed={handleToggleViewed}
+              onAutoMarkViewedFile={handleAutoMarkViewedFile}
+              onTriggerFileComment={handleTriggerFileComment}
+              onLoadLazyDiff={handleLoadLazyDiff}
+              onLoadFileContentSide={handleLoadFileContentSide}
+              onLoadBothSides={handleLoadBothSides}
+              onCreateComment={handleCreateComment}
+              onEditComment={handleEditComment}
+              onDeleteComment={handleDeleteComment}
+              onCopyText={copyTextToClipboard}
+              onRefresh={() => wsPath && void loadReview(wsPath, scope)}
+              registerFileRef={registerFileRef}
+              onActiveFileVisible={(id) => setActiveFileId(id)}
+            />
 
             <RightDrawer
               open={rightDrawerOpen}
@@ -1170,6 +1316,27 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        <StatusBar
+          topology={review?.workspace}
+          summary={review?.summary}
+          streamMode={streamMode}
+          guide={review?.guide ?? null}
+          guideReadingMode={prefs.guideReadingMode}
+          activeChapterIndex={activeChapterIndex}
+          totalChapters={navigableGuideChapterIds.length}
+          diffStyle={prefs.diff.diffStyle}
+          onToggleDiffStyle={() =>
+            updateDiff({
+              diffStyle: prefs.diff.diffStyle === 'split' ? 'unified' : 'split',
+            })
+          }
+          onToggleGuideReadingMode={() =>
+            setGuideReadingMode(
+              prefs.guideReadingMode === 'chapter' ? 'stream' : 'chapter',
+            )
+          }
+        />
+
         {review && (
           <QuickOpenModal
             open={quickOpenOpen}
@@ -1181,7 +1348,7 @@ export const App: React.FC = () => {
         )}
 
         {toast && (
-          <div className={`toast ${toast.isError ? 'error' : ''}`}>
+          <div className={`vs-toast show ${toast.isError ? 'error' : ''}`}>
             {toast.text}
           </div>
         )}

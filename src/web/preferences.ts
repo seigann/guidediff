@@ -21,6 +21,8 @@ export interface DiffDisplayOptions {
   expandUnchanged: boolean;
 }
 
+export type GuideReadingMode = 'chapter' | 'stream';
+
 export interface SidebarListOptions {
   /** Owner-approved default: manual Viewed (false), toggleable ON in List options */
   autoMarkViewed: boolean;
@@ -29,12 +31,14 @@ export interface SidebarListOptions {
 
 export interface ReviewPreferences {
   theme: ThemeMode;
+  guideReadingMode: GuideReadingMode;
   diff: DiffDisplayOptions;
   list: SidebarListOptions;
 }
 
 export const DEFAULT_PREFERENCES: ReviewPreferences = {
   theme: 'dark',
+  guideReadingMode: 'chapter',
   diff: {
     diffStyle: 'split',
     diffIndicators: 'bars',
@@ -61,6 +65,7 @@ function loadPreferences(): ReviewPreferences {
     const parsed = JSON.parse(raw) as Partial<ReviewPreferences>;
     return {
       theme: parsed.theme === 'light' ? 'light' : 'dark',
+      guideReadingMode: parsed.guideReadingMode === 'stream' ? 'stream' : 'chapter',
       diff: {
         ...DEFAULT_PREFERENCES.diff,
         ...(parsed.diff ?? {}),
@@ -92,12 +97,17 @@ export function useReviewPreferences() {
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('light', prefs.theme === 'light');
+    root.dataset.vsTheme = prefs.theme;
     root.style.colorScheme = prefs.theme;
     root.style.setProperty('--diffs-tab-size', String(prefs.diff.tabSize));
   }, [prefs.theme, prefs.diff.tabSize]);
 
   const setTheme = useCallback((theme: ThemeMode) => {
     setPrefs((prev) => ({ ...prev, theme }));
+  }, []);
+
+  const setGuideReadingMode = useCallback((guideReadingMode: GuideReadingMode) => {
+    setPrefs((prev) => ({ ...prev, guideReadingMode }));
   }, []);
 
   const updateDiff = useCallback((patch: Partial<DiffDisplayOptions>) => {
@@ -114,5 +124,5 @@ export function useReviewPreferences() {
     }));
   }, []);
 
-  return { prefs, setTheme, updateDiff, updateList };
+  return { prefs, setTheme, setGuideReadingMode, updateDiff, updateList };
 }

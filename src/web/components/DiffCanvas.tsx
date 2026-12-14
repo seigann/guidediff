@@ -4,9 +4,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
-  FileCog,
   GitBranch,
-  Sparkles,
 } from 'lucide-react';
 import type {
   CommentSide,
@@ -21,12 +19,13 @@ import type {
   ThemeMode,
   WorkspaceTopology,
 } from '../../shared/types.js';
-import type { DiffDisplayOptions } from '../preferences.js';
+import { cleanChapterTitle } from '../commentTags.js';
+import type { DiffDisplayOptions, GuideReadingMode } from '../preferences.js';
 import { DiffMinimap } from './DiffMinimap.js';
 import { FileHeaderBar } from './FileHeaderBar.js';
 import { GuideRequestPanel } from './GuideRequestPanel.js';
-import { PierreDiffView } from './PierreDiffView.js';
-import { SafeGuideProse } from './SafeGuideProse.js';
+import { PierreDiffView, type FlashLineTarget } from './PierreDiffView.js';
+import { SafeGuideProse, renderInlineProse } from './SafeGuideProse.js';
 
 interface DiffCanvasProps {
   workspaceRoot: string;
@@ -35,6 +34,8 @@ interface DiffCanvasProps {
   repos: RepoDiffSummary[];
   comments: ReviewComment[];
   guide: ReconciledReviewGuide | null;
+  guideReadingMode: GuideReadingMode;
+  activeChapterId: string | null;
   orcaAvailable?: boolean;
   cliBin?: string;
   scanErrors?: string[];
@@ -47,15 +48,16 @@ interface DiffCanvasProps {
   diffOptions: DiffDisplayOptions;
   autoMarkViewed: boolean;
   collapsedCards: Record<string, boolean>;
-  collapsedChapters: Record<string, boolean>;
   focusedViewModes: Record<string, FocusedFileViewMode>;
   fileCommentNonces: Record<string, number>;
   fileContentCache: Record<string, { newText?: string | null; oldText?: string | null }>;
   jumpNonce: number;
   jumpTarget: { kind: 'file' | 'chapter'; id: string } | null;
+  flashLineTarget: FlashLineTarget | null;
   canvasContainerRef?: React.RefObject<HTMLElement | null>;
+  onChangeGuideReadingMode: (mode: GuideReadingMode) => void;
+  onSelectChapter: (chapterId: string) => void;
   onToggleCollapse: (fileId: string) => void;
-  onToggleChapterCollapse: (chapterId: string) => void;
   onOpenFocusedTab: (fileId: string) => void;
   onChangeFocusedViewMode: (fileId: string, mode: FocusedFileViewMode) => void;
   onToggleViewed: (file: DiffFileSummary) => void;
@@ -93,8 +95,17 @@ const LAZY_REASON_LABEL: Record<string, string> = {
   binary: '二进制文件',
 };
 
-function formatChapterNum(index: number): string {
-  return String(index).padStart(2, '0');
+interface ChapterDisplayEntry {
+  id: string;
+  title: string;
+  scopeHint?: string;
+  overview?: string;
+  files: Array<{
+    file: DiffFileSummary;
+    summary?: string;
+    drift?: GuideFileDrift;
+  }>;
+  totalLive: number;
 }
 
 export const DiffCanvas: React.FC<DiffCanvasProps> = ({
@@ -104,6 +115,8 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   repos,
   comments,
   guide,
+  guideReadingMode,
+  activeChapterId,
   orcaAvailable = true,
   cliBin,
   scanErrors,
@@ -116,15 +129,16 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   diffOptions,
   autoMarkViewed,
   collapsedCards,
-  collapsedChapters,
   focusedViewModes,
   fileCommentNonces,
   fileContentCache,
   jumpNonce,
   jumpTarget,
+  flashLineTarget,
   canvasContainerRef,
+  onChangeGuideReadingMode,
+  onSelectChapter,
   onToggleCollapse,
-  onToggleChapterCollapse,
   onOpenFocusedTab,
   onChangeFocusedViewMode,
   onToggleViewed,
@@ -155,7 +169,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   const prevStreamKeyRef = useRef<string>('');
   const prevFocusedRef = useRef<string | null>(focusedFileId);
 
-  const streamKey = `${workspaceRoot}::${scope}::${streamMode}`;
+  const streamKey = `${workspaceRoot}::${scope}::${streamMode}::${guideReadingMode}::${activeChapterId ?? ''}`;
 
   const activeRepos = useMemo(
     () => repos.filter((r) => r.totalChangedFiles > 0),
@@ -170,33 +184,102 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     return map;
   }, [repos]);
 
-  const visibleStreamFiles = useMemo(() => {
-    const out: DiffFileSummary[] = [];
-    if (streamMode === 'guide' && guide) {
-      for (const sec of guide.sections) {
-        if (collapsedChapters[sec.id]) continue;
-        for (const gf of sec.files) {
-          const live = allFilesById.get(gf.id);
-          if (!live) continue;
-          if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
-          out.push(live);
-        }
-      }
-      for (const uf of guide.unplacedFiles) {
-        const live = allFilesById.get(uf.id);
-        if (!live) continue;
-        if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
-        out.push(live);
-      }
-      for (const id of guide.addedFiles) {
-        const live = allFilesById.get(id);
-        if (!live) continue;
-        if (onlyUnviewed && live.viewedStatus === 'viewed') continue;
-        out.push(live);
-      }
-      return out;
+  const guideChapters = useMemo<ChapterDisplayEntry[]>(() => {
+    if (!guide) return [];
+    const list: ChapterDisplayEntry[] = [];
+
+    for (const sec of guide.sections) {
+      const liveEntries = sec.files
+        .map((gf) => {
+          const file = allFilesById.get(gf.id);
+          return file ? { file, summary: gf.summary, drift: gf.drift } : null;
+        })
+        .filter(
+          (
+            x,
+          ): x is {
+            file: DiffFileSummary;
+            summary: string;
+            drift: GuideFileDrift;
+          } => x !== null,
+        );
+
+      const distinctRepos = Array.from(
+        new Set(liveEntries.map((entry) => entry.file.repoName)),
+      );
+      const visible = onlyUnviewed
+        ? liveEntries.filter((entry) => entry.file.viewedStatus !== 'viewed')
+        : liveEntries;
+
+      list.push({
+        id: sec.id,
+        title: cleanChapterTitle(sec.title),
+        scopeHint:
+          topology.mode === 'multi-repo' && distinctRepos.length > 0
+            ? distinctRepos.join(' + ')
+            : undefined,
+        overview: sec.overview,
+        files: visible,
+        totalLive: liveEntries.length,
+      });
     }
 
+    const unplacedLive = guide.unplacedFiles
+      .map((uf) => {
+        const file = allFilesById.get(uf.id);
+        return file ? { file, drift: uf.drift } : null;
+      })
+      .filter((x): x is { file: DiffFileSummary; drift: GuideFileDrift } => x !== null);
+    if (unplacedLive.length > 0) {
+      const visible = onlyUnviewed
+        ? unplacedLive.filter((x) => x.file.viewedStatus !== 'viewed')
+        : unplacedLive;
+      list.push({
+        id: '__unplaced__',
+        title: '其它未归章文件',
+        scopeHint: '低信噪比 / 锁文件 / 自动生成产物',
+        files: visible,
+        totalLive: unplacedLive.length,
+      });
+    }
+
+    const addedLive = guide.addedFiles
+      .map((id) => allFilesById.get(id))
+      .filter((f): f is DiffFileSummary => f !== undefined)
+      .map((file) => ({ file }));
+    if (addedLive.length > 0) {
+      const visible = onlyUnviewed
+        ? addedLive.filter((x) => x.file.viewedStatus !== 'viewed')
+        : addedLive;
+      list.push({
+        id: '__added__',
+        title: '导读后新增变更',
+        scopeHint: '导读生成后新增的变更文件',
+        files: visible,
+        totalLive: addedLive.length,
+      });
+    }
+
+    return list;
+  }, [guide, allFilesById, onlyUnviewed, topology.mode]);
+
+  const resolvedChapterIndex = useMemo(() => {
+    if (guideChapters.length === 0) return 0;
+    if (!activeChapterId) return 0;
+    const idx = guideChapters.findIndex((ch) => ch.id === activeChapterId);
+    return idx >= 0 ? idx : 0;
+  }, [guideChapters, activeChapterId]);
+
+  const visibleStreamFiles = useMemo(() => {
+    if (streamMode === 'guide' && guide) {
+      if (guideReadingMode === 'chapter') {
+        const active = guideChapters[resolvedChapterIndex];
+        return active ? active.files.map((item) => item.file) : [];
+      }
+      return guideChapters.flatMap((ch) => ch.files.map((item) => item.file));
+    }
+
+    const out: DiffFileSummary[] = [];
     for (const r of activeRepos) {
       if (collapsedRepos[r.id]) continue;
       for (const f of r.files) {
@@ -208,8 +291,9 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   }, [
     streamMode,
     guide,
-    collapsedChapters,
-    allFilesById,
+    guideReadingMode,
+    guideChapters,
+    resolvedChapterIndex,
     activeRepos,
     collapsedRepos,
     onlyUnviewed,
@@ -231,7 +315,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     setStalePanelOpen(false);
   }, [workspaceRoot, scope, guide?.snapshotDigest, guide?.updatedAt]);
 
-  // Preserve & restore per-(workspace, scope, streamMode) scroll positions
+  // Preserve & restore per-stream scroll positions
   useEffect(() => {
     const wasFocused = prevFocusedRef.current !== null;
     const isNowStream = focusedFileId === null;
@@ -256,17 +340,25 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     if (!jumpTarget || jumpNonce === 0 || focusedFileId !== null) return;
     suppressAutoMarkUntilRef.current = Date.now() + 900;
     requestAnimationFrame(() => {
+      if (
+        jumpTarget.kind === 'chapter' &&
+        streamMode === 'guide' &&
+        guideReadingMode === 'chapter'
+      ) {
+        if (streamScrollRef.current) streamScrollRef.current.scrollTop = 0;
+        return;
+      }
       const node =
         jumpTarget.kind === 'chapter'
           ? chapterNodesRef.current.get(jumpTarget.id)
           : sectionNodesRef.current.get(jumpTarget.id);
       node?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
-  }, [jumpTarget, jumpNonce, focusedFileId]);
+  }, [jumpTarget, jumpNonce, focusedFileId, streamMode, guideReadingMode]);
 
-  const focusedFile = focusedFileId ? allFilesById.get(focusedFileId) ?? null : null;
+  const focusedFile = focusedFileId ? (allFilesById.get(focusedFileId) ?? null) : null;
   const focusedMode: FocusedFileViewMode = focusedFile
-    ? focusedViewModes[focusedFile.id] ?? 'diff'
+    ? (focusedViewModes[focusedFile.id] ?? 'diff')
     : 'diff';
 
   // Auto-load Current or Original file content when user switches focused tab view mode
@@ -393,7 +485,6 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     [],
   );
 
-  // Omit DiffMinimap in Guide mode per Post-Red-Team spec
   const showMinimap =
     focusedFile === null &&
     streamMode === 'all' &&
@@ -404,6 +495,8 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     const fileComments = commentsByFile.get(file.id) ?? [];
     const cached = fileContentCache[file.id];
     const sideKey = `${file.id}:${viewMode === 'original' ? 'old' : 'new'}`;
+    const fileFlash =
+      flashLineTarget && flashLineTarget.fileId === file.id ? flashLineTarget : null;
 
     if (viewMode === 'diff' && !file.patchLoaded) {
       return (
@@ -449,6 +542,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
         diffOptions={diffOptions}
         comments={fileComments}
         fileCommentNonce={fileCommentNonces[file.id] ?? 0}
+        flashLineTarget={fileFlash}
         newFileText={cached?.newText}
         oldFileText={cached?.oldText}
         loadingFileText={loadingSideKey === sideKey}
@@ -472,10 +566,10 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     const fileComments = commentsByFile.get(file.id) ?? [];
 
     return (
-      <article
+      <section
         key={file.id}
         ref={(el) => handleRegisterRef(file.id, el)}
-        className={`file-section ${isActive ? 'active' : ''}`}
+        className={`vs-file-sec ${isCollapsed ? 'is-collapsed' : ''} ${isViewed ? 'is-viewed' : ''} ${isActive ? 'is-focused' : ''}`}
         data-testid={`file-section-${file.id}`}
       >
         <FileHeaderBar
@@ -483,6 +577,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
           mode="stream"
           isCollapsed={isCollapsed}
           isActive={isActive}
+          isDrifted={guideMeta?.drift === 'modified'}
           commentCount={fileComments.length}
           onToggleCollapse={() => onToggleCollapse(file.id)}
           onOpenFocusedTab={() => onOpenFocusedTab(file.id)}
@@ -495,29 +590,28 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
           }}
         />
 
-        {guideMeta && (guideMeta.summary || guideMeta.drift === 'modified') && (
+        {!isCollapsed && guideMeta?.summary && (
           <div
-            className="guide-file-summary-strip"
+            className="vs-file-note"
             data-testid={`guide-file-summary-${file.id}`}
           >
-            {guideMeta.summary && (
-              <span className="guide-file-summary-text">{guideMeta.summary}</span>
-            )}
-            {guideMeta.drift === 'modified' && (
-              <span className="chip-amber guide-drift-pill">导读后有新改动</span>
-            )}
+            <div className="vs-file-note-inner">
+              {renderInlineProse(guideMeta.summary)}
+            </div>
           </div>
         )}
 
-        {!isCollapsed && renderFileBody(file, 'diff')}
-      </article>
+        {!isCollapsed && (
+          <div className="vs-diff-area">{renderFileBody(file, 'diff')}</div>
+        )}
+      </section>
     );
   };
 
   if (activeRepos.length === 0) {
     return (
       <main
-        className="diff-canvas-wrap"
+        className="vs-editor"
         ref={canvasContainerRef as React.RefObject<HTMLElement>}
       >
         <div className="empty-state">
@@ -533,11 +627,11 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     const fileComments = commentsByFile.get(focusedFile.id) ?? [];
     return (
       <main
-        className="diff-canvas-wrap"
+        className="vs-editor vs-editor-focused"
         data-testid="focused-file-pane"
         ref={canvasContainerRef as React.RefObject<HTMLElement>}
       >
-        <div className="focused-scroll">
+        <div className="vs-focused-scroll">
           <FileHeaderBar
             file={focusedFile}
             mode="focused"
@@ -552,7 +646,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
             }}
             onAddFileComment={() => onTriggerFileComment(focusedFile.id)}
           />
-          {renderFileBody(focusedFile, focusedMode)}
+          <div className="vs-diff-area">{renderFileBody(focusedFile, focusedMode)}</div>
         </div>
       </main>
     );
@@ -563,29 +657,35 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     if (!guide) {
       return (
         <main
-          className="diff-canvas-wrap"
+          className="vs-editor"
           data-testid="guide-pane"
           ref={canvasContainerRef as React.RefObject<HTMLElement>}
         >
-          <div className="stream-scroll guide-empty-scroll">
+          <div className="vs-editor-scroll guide-empty-scroll">
             <div className="guide-empty-card" data-testid="guide-empty-card">
               <div className="guide-empty-card-head">
                 <div className="guide-empty-icon">
                   <BookOpen size={20} className="accent-icon" />
                 </div>
                 <div>
-                  <h2>跨仓分章导读（Guide）</h2>
+                  <h2>跨仓分章导读</h2>
                   <p>
                     由当前掌握任务上下文的{orcaAvailable ? ' Orca 会话' : ' Coding Agent '}
                     按概念与因果顺序将本次改动拆分为 1–8 章（核心契约 → 跨仓集成与测试 →
-                    低信噪比配置），与 All changes 100% 共用已阅状态与行级批注。
+                    低信噪比配置），与全部变更 100% 共用已阅状态与行级批注。
                   </p>
                 </div>
               </div>
 
               {scanErrors && scanErrors.length > 0 && (
-                <div className="alert-box amber">
-                  检测到工作区扫描存在不完整项（{scanErrors.join('; ')}），请先修复后再写入导读。
+                <div className="vs-callout warning">
+                  <AlertTriangle size={15} className="vs-callout-ico" />
+                  <div className="vs-callout-content">
+                    <p>
+                      <span className="vs-callout-lead">扫描不完整</span>
+                      检测到工作区扫描存在不完整项（{scanErrors.join('; ')}），请先修复后再写入导读。
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -606,218 +706,176 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
       );
     }
 
-    const driftParts: string[] = [];
-    if (guide.modifiedCount > 0) driftParts.push(`${guide.modifiedCount} 个文件有新改动`);
-    if (guide.addedFiles.length > 0) driftParts.push(`${guide.addedFiles.length} 个新增文件`);
-    if (guide.removedCount > 0) driftParts.push(`${guide.removedCount} 个文件已撤回`);
+    const totalDriftedCount =
+      guide.modifiedCount + guide.addedFiles.length + guide.removedCount;
+    const driftLabel =
+      guide.modifiedCount > 0 &&
+      guide.addedFiles.length === 0 &&
+      guide.removedCount === 0
+        ? `${guide.modifiedCount} 个文件已更新`
+        : `${totalDriftedCount} 处变更待同步`;
 
-    const unplacedVisible = guide.unplacedFiles
-      .map((uf) => {
-        const file = allFilesById.get(uf.id);
-        return file ? { file, drift: uf.drift } : null;
-      })
-      .filter((x): x is { file: DiffFileSummary; drift: GuideFileDrift } => x !== null)
-      .filter((x) => !(onlyUnviewed && x.file.viewedStatus === 'viewed'));
+    const renderChapterBlock = (ch: ChapterDisplayEntry) => (
+      <div
+        key={ch.id}
+        ref={(el) => handleRegisterChapterRef(ch.id, el)}
+        data-testid={`guide-chapter-${ch.id}`}
+      >
+        <div className="vs-chapter-header">
+          <h2 className="vs-ch-heading">
+            <span>{ch.title}</span>
+            {ch.scopeHint && <span className="vs-ch-scope">{ch.scopeHint}</span>}
+          </h2>
+          {ch.overview && <SafeGuideProse content={ch.overview} />}
+        </div>
 
-    const addedVisible = guide.addedFiles
-      .map((id) => allFilesById.get(id))
-      .filter((f): f is DiffFileSummary => f !== undefined)
-      .filter((f) => !(onlyUnviewed && f.viewedStatus === 'viewed'));
+        <div className="vs-files-wrap">
+          {ch.files.length === 0 ? (
+            <div className="vs-chapter-empty">
+              {ch.totalLive === 0
+                ? '本章关联的文件在当前对比范围内已无改动。'
+                : '本章文件已全部标为已阅。'}
+            </div>
+          ) : (
+            ch.files.map(({ file, summary, drift }) =>
+              renderStreamFileCard(file, { summary, drift }),
+            )
+          )}
+        </div>
+      </div>
+    );
+
+    const activeChapter = guideChapters[resolvedChapterIndex] ?? null;
+    const prevChapter =
+      resolvedChapterIndex > 0 ? guideChapters[resolvedChapterIndex - 1] : null;
+    const nextChapter =
+      resolvedChapterIndex + 1 < guideChapters.length
+        ? guideChapters[resolvedChapterIndex + 1]
+        : null;
 
     return (
       <main
-        className="diff-canvas-wrap"
+        className="vs-editor"
         data-testid="guide-pane"
         ref={canvasContainerRef as React.RefObject<HTMLElement>}
       >
         <div
           ref={streamScrollRef}
-          className="stream-scroll guide-stream-scroll"
+          className="vs-editor-scroll"
           onScroll={handleStreamScroll}
         >
-          <header className="guide-header-banner" data-testid="guide-header-banner">
-            <div className="guide-header-top">
-              <h1 className="guide-title">{guide.title}</h1>
-              <span className="guide-meta-pill">
-                {guide.sections.length} 章 · 更新于{' '}
-                {new Date(guide.updatedAt).toLocaleString()}
-              </span>
+          <header className="vs-guide-bar" data-testid="guide-header-banner">
+            <div className="vs-guide-bar-top">
+              <h1 className="vs-guide-bar-title">{guide.title}</h1>
+              <div className="vs-guide-bar-actions">
+                <div
+                  className="vs-mode-seg"
+                  role="group"
+                  aria-label="导读阅读模式"
+                  data-testid="guide-reading-mode-switch"
+                >
+                  <button
+                    type="button"
+                    className={guideReadingMode === 'chapter' ? 'active' : ''}
+                    onClick={() => onChangeGuideReadingMode('chapter')}
+                    data-testid="reading-mode-chapter"
+                  >
+                    按章聚焦
+                  </button>
+                  <button
+                    type="button"
+                    className={guideReadingMode === 'stream' ? 'active' : ''}
+                    onClick={() => onChangeGuideReadingMode('stream')}
+                    data-testid="reading-mode-stream"
+                  >
+                    全量流
+                  </button>
+                </div>
+
+                {guide.isStale && (
+                  <button
+                    type="button"
+                    className="vs-drift-link"
+                    onClick={() => setStalePanelOpen((v) => !v)}
+                    title="导读生成后工作区有新改动，点击同步或更新导读"
+                    data-testid="toggle-stale-request-btn"
+                  >
+                    ● {driftLabel} · {stalePanelOpen ? '收起' : '同步导读'}
+                  </button>
+                )}
+              </div>
             </div>
-            <p className="guide-intent">{guide.intent}</p>
+
+            {guide.intent && (
+              <p className="vs-guide-intent">{renderInlineProse(guide.intent)}</p>
+            )}
+
+            {guide.scanIncompleteWarning && (
+              <div
+                className="vs-callout warning vs-guide-bar-warn"
+                data-testid="guide-scan-incomplete-banner"
+              >
+                <AlertTriangle size={14} className="vs-callout-ico" />
+                <div className="vs-callout-content">
+                  <p>{guide.scanIncompleteWarning}</p>
+                </div>
+              </div>
+            )}
+
+            {guide.isStale && stalePanelOpen && (
+              <div
+                className="vs-guide-sync-drawer"
+                data-testid="guide-stale-banner"
+              >
+                <GuideRequestPanel
+                  workspaceRoot={workspaceRoot}
+                  scope={scope}
+                  ownerSessionId={guide.ownerSessionId}
+                  orcaAvailable={orcaAvailable}
+                  cliBin={cliBin}
+                  variant="stale"
+                  disabled={mutationsDisabled}
+                  onCopyText={onCopyText}
+                  onRefresh={onRefresh}
+                />
+              </div>
+            )}
           </header>
 
-          {guide.scanIncompleteWarning && (
-            <div className="guide-banner-alert amber" data-testid="guide-scan-incomplete-banner">
-              <AlertTriangle size={14} />
-              <span>{guide.scanIncompleteWarning}</span>
-            </div>
-          )}
-
-          {guide.isStale && (
-            <div className="guide-stale-banner" data-testid="guide-stale-banner">
-              <div className="guide-stale-row">
-                <div className="guide-stale-info">
-                  <AlertTriangle size={14} className="warning-icon" />
-                  <span>
-                    导读生成后代码有变化：{driftParts.join('、')}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() => setStalePanelOpen((v) => !v)}
-                  data-testid="toggle-stale-request-btn"
-                >
-                  {stalePanelOpen
-                    ? '收起更新面板'
-                    : orcaAvailable
-                      ? '通知 Orca 会话更新导读'
-                      : '复制导读更新提示词'}
-                </button>
-              </div>
-              {stalePanelOpen && (
-                <div className="guide-stale-panel-wrap">
-                  <GuideRequestPanel
-                    workspaceRoot={workspaceRoot}
-                    scope={scope}
-                    ownerSessionId={guide.ownerSessionId}
-                    orcaAvailable={orcaAvailable}
-                    cliBin={cliBin}
-                    variant="stale"
-                    disabled={mutationsDisabled}
-                    onCopyText={onCopyText}
-                    onRefresh={onRefresh}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {guide.sections.map((section) => {
-            const liveEntries = section.files
-              .map((gf) => {
-                const file = allFilesById.get(gf.id);
-                return file ? { file, summary: gf.summary, drift: gf.drift } : null;
-              })
-              .filter(
-                (
-                  x,
-                ): x is {
-                  file: DiffFileSummary;
-                  summary: string;
-                  drift: GuideFileDrift;
-                } => x !== null,
-              );
-
-            const viewedInChapter = liveEntries.filter(
-              (item) => item.file.viewedStatus === 'viewed',
-            ).length;
-            const visibleEntries = onlyUnviewed
-              ? liveEntries.filter((item) => item.file.viewedStatus !== 'viewed')
-              : liveEntries;
-            const isChapterCollapsed = Boolean(collapsedChapters[section.id]);
-
-            return (
-              <section
-                key={section.id}
-                ref={(el) => handleRegisterChapterRef(section.id, el)}
-                className="guide-chapter-section"
-                data-testid={`guide-chapter-${section.id}`}
-              >
-                <div className="guide-chapter-card">
-                  <div className="guide-chapter-card-header">
-                    <div className="guide-chapter-card-title-row">
-                      <span className="guide-chapter-card-num">
-                        {formatChapterNum(section.index)}
-                      </span>
-                      <h2 className="guide-chapter-card-title">{section.title}</h2>
-                      <span
-                        className="guide-chapter-card-progress"
-                        data-testid={`guide-chapter-progress-${section.id}`}
-                      >
-                        {viewedInChapter}/{liveEntries.length}
-                      </span>
-                      {section.modifiedCount > 0 && (
-                        <span className="chip-amber">
-                          {section.modifiedCount} 有新改动
-                        </span>
-                      )}
-                    </div>
+          {guideReadingMode === 'chapter' && activeChapter ? (
+            <>
+              {renderChapterBlock(activeChapter)}
+              {guideChapters.length > 1 && (
+                <div className="vs-pager" data-testid="guide-chapter-pager">
+                  {prevChapter ? (
                     <button
                       type="button"
-                      className="btn btn-xs"
-                      onClick={() => onToggleChapterCollapse(section.id)}
-                      data-testid={`guide-chapter-collapse-${section.id}`}
+                      className="vs-pager-btn"
+                      onClick={() => onSelectChapter(prevChapter.id)}
+                      data-testid="pager-prev-btn"
                     >
-                      {isChapterCollapsed ? (
-                        <>
-                          <ChevronRight size={12} />
-                          展开本章
-                        </>
-                      ) : (
-                        <>
-                          <ChevronDown size={12} />
-                          折叠本章
-                        </>
-                      )}
+                      <span className="vs-pager-meta">← 上一章</span>
+                      <span>{prevChapter.title}</span>
                     </button>
-                  </div>
-
-                  {!isChapterCollapsed && <SafeGuideProse content={section.overview} />}
-                </div>
-
-                {!isChapterCollapsed &&
-                  (visibleEntries.length === 0 ? (
-                    <div className="guide-chapter-empty-note">
-                      {liveEntries.length === 0
-                        ? '本章关联的文件在当前对比范围内已无改动。'
-                        : '本章所有文件均已标为已阅。'}
-                    </div>
                   ) : (
-                    visibleEntries.map(({ file, summary, drift }) =>
-                      renderStreamFileCard(file, { summary, drift }),
-                    )
-                  ))}
-              </section>
-            );
-          })}
-
-          {unplacedVisible.length > 0 && (
-            <section
-              ref={(el) => handleRegisterChapterRef('__unplaced__', el)}
-              className="guide-chapter-section trailing"
-              data-testid="guide-unplaced-section"
-            >
-              <div className="guide-trailing-header">
-                <FileCog size={14} className="muted-icon" />
-                <h3>其它未归章文件</h3>
-                <span className="chip-subtle">{unplacedVisible.length}</span>
-                <span className="guide-trailing-hint">
-                  低信噪比 / 锁文件 / 自动生成产物
-                </span>
-              </div>
-              {unplacedVisible.map(({ file, drift }) =>
-                renderStreamFileCard(file, drift === 'modified' ? { drift } : undefined),
+                    <span />
+                  )}
+                  {nextChapter && (
+                    <button
+                      type="button"
+                      className="vs-pager-btn next"
+                      onClick={() => onSelectChapter(nextChapter.id)}
+                      data-testid="pager-next-btn"
+                    >
+                      <span>{nextChapter.title}</span>
+                      <span className="vs-pager-meta">下一章 →</span>
+                    </button>
+                  )}
+                </div>
               )}
-            </section>
-          )}
-
-          {addedVisible.length > 0 && (
-            <section
-              ref={(el) => handleRegisterChapterRef('__added__', el)}
-              className="guide-chapter-section trailing added"
-              data-testid="guide-added-section"
-            >
-              <div className="guide-trailing-header added">
-                <Sparkles size={14} className="warning-icon" />
-                <h3>导读后新增变更</h3>
-                <span className="chip-amber">{addedVisible.length}</span>
-                <span className="guide-trailing-hint">
-                  导读生成后新增的变更文件，确保 100% 变更可见
-                </span>
-              </div>
-              {addedVisible.map((file) => renderStreamFileCard(file))}
-            </section>
+            </>
+          ) : (
+            guideChapters.map((ch) => renderChapterBlock(ch))
           )}
         </div>
       </main>
@@ -827,13 +885,13 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   // Pinned "All changes" continuous multi-repo stream
   return (
     <main
-      className="diff-canvas-wrap"
+      className="vs-editor vs-editor-all"
       data-testid="all-changes-pane"
       ref={canvasContainerRef as React.RefObject<HTMLElement>}
     >
       <div
         ref={streamScrollRef}
-        className="stream-scroll"
+        className="vs-editor-scroll vs-all-scroll"
         onScroll={handleStreamScroll}
       >
         {activeRepos.map((repo) => {
@@ -844,11 +902,11 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
           const repoCollapsed = Boolean(collapsedRepos[repo.id]);
 
           return (
-            <section key={repo.id} className="repo-stream-group">
+            <section key={repo.id} className="vs-repo-stream-group">
               {topology.mode === 'multi-repo' && (
                 <button
                   type="button"
-                  className="repo-stream-banner"
+                  className="vs-repo-banner"
                   onClick={() =>
                     setCollapsedRepos((prev) => ({
                       ...prev,
@@ -857,15 +915,15 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                   }
                   data-testid={`repo-banner-${repo.id}`}
                 >
-                  <div className="repo-banner-left">
+                  <div className="vs-repo-banner-left">
                     {repoCollapsed ? (
                       <ChevronRight size={13} className="muted-icon" />
                     ) : (
                       <ChevronDown size={13} className="muted-icon" />
                     )}
                     <GitBranch size={13} className="accent-icon" />
-                    <span className="repo-banner-name">{repo.displayName}</span>
-                    <span className="repo-banner-branch">
+                    <span className="vs-repo-banner-name">{repo.displayName}</span>
+                    <span className="vs-repo-banner-branch">
                       {repo.currentBranch}
                       {repo.baseRef ? ` ← ${repo.baseRef}` : ''}
                     </span>
@@ -873,21 +931,25 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                       <span className="chip-success">已合入远端基线</span>
                     )}
                     {repo.committedCount > 0 && (
-                      <span className="chip-accent">{repo.committedCount} commits</span>
+                      <span className="chip-subtle">{repo.committedCount} commits</span>
                     )}
                     {repo.uncommittedCount > 0 && (
                       <span className="chip-amber">{repo.uncommittedCount} 未提交</span>
                     )}
                   </div>
-                  <div className="repo-banner-right">
+                  <div className="vs-repo-banner-right">
                     <span>{repo.totalChangedFiles} 文件</span>
-                    <span className="stat-add">+{repo.additions}</span>
-                    <span className="stat-del">−{repo.deletions}</span>
+                    <span className="vs-add-txt">+{repo.additions}</span>
+                    <span className="vs-del-txt">−{repo.deletions}</span>
                   </div>
                 </button>
               )}
 
-              {!repoCollapsed && visibleFiles.map((file) => renderStreamFileCard(file))}
+              {!repoCollapsed && (
+                <div className="vs-files-wrap vs-all-files-wrap">
+                  {visibleFiles.map((file) => renderStreamFileCard(file))}
+                </div>
+              )}
             </section>
           );
         })}

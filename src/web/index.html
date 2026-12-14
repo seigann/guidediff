@@ -11,11 +11,14 @@
           var theme = raw ? JSON.parse(raw).theme : 'dark';
           if (theme === 'light') {
             document.documentElement.classList.add('light');
+            document.documentElement.dataset.vsTheme = 'light';
             document.documentElement.style.colorScheme = 'light';
           } else {
+            document.documentElement.dataset.vsTheme = 'dark';
             document.documentElement.style.colorScheme = 'dark';
           }
         } catch (e) {
+          document.documentElement.dataset.vsTheme = 'dark';
           document.documentElement.style.colorScheme = 'dark';
         }
       })();
