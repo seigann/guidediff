@@ -15,6 +15,7 @@ import { shouldAutoLoadDiff } from '../../store/diffLoadQueue.js';
 import type { DiffSurface, FileContentPair } from '../../store/reviewStore.js';
 import type { FlashLineTarget } from '../diff/types.js';
 import { FileHeaderBar } from '../FileHeaderBar.js';
+import { CommentThread } from '../InlineCommentBox.js';
 import { PierreDiffView } from '../PierreDiffView.js';
 import { renderInlineProse } from '../SafeGuideProse.js';
 
@@ -121,41 +122,60 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
   const sideKey = `${file.id}:${viewMode === 'original' ? 'old' : 'new'}`;
   const fileFlash = flashLineTarget && flashLineTarget.fileId === file.id ? flashLineTarget : null;
 
+  const deferredThreads = fileComments.length > 0 && (
+    <div className="vs-file-threads">
+      <CommentThread
+        draftKey={draftKey}
+        comments={fileComments}
+        showSnippet
+        onEdit={onEditComment}
+        onDelete={onDeleteComment}
+        onCopy={onCopyText}
+      />
+    </div>
+  );
+
   if (viewMode === 'diff' && !file.patchLoaded) {
     const lazyKey =
       file.lazyReason && file.lazyReason in LAZY_REASON_KEY
         ? LAZY_REASON_KEY[file.lazyReason]
         : 'diffCanvas.lazyDefault';
     return (
-      <div
-        className="diff-placeholder"
-        data-testid={diffError ? `diff-error-${file.id}` : undefined}
-      >
-        <span className={diffError ? 'mono-error' : undefined}>{diffError ?? t(lazyKey)}</span>
-        {!file.isBinary && (
-          <button
-            type="button"
-            className="btn btn-primary btn-xs"
-            disabled={loading}
-            onClick={beginLoad}
-            data-testid={`load-lazy-${file.id}`}
-          >
-            {loading
-              ? t('diffCanvas.loading')
-              : diffError
-                ? t('app.retry')
-                : t('diffCanvas.loadDiff')}
-          </button>
-        )}
-      </div>
+      <>
+        {deferredThreads}
+        <div
+          className="diff-placeholder"
+          data-testid={diffError ? `diff-error-${file.id}` : undefined}
+        >
+          <span className={diffError ? 'mono-error' : undefined}>{diffError ?? t(lazyKey)}</span>
+          {!file.isBinary && (
+            <button
+              type="button"
+              className="btn btn-primary btn-xs"
+              disabled={loading}
+              onClick={beginLoad}
+              data-testid={`load-lazy-${file.id}`}
+            >
+              {loading
+                ? t('diffCanvas.loading')
+                : diffError
+                  ? t('app.retry')
+                  : t('diffCanvas.loadDiff')}
+            </button>
+          )}
+        </div>
+      </>
     );
   }
 
   if (file.isBinary) {
     return (
-      <div className="diff-placeholder">
-        <span>{t('diffCanvas.binaryNoTextDiff')}</span>
-      </div>
+      <>
+        {deferredThreads}
+        <div className="diff-placeholder">
+          <span>{t('diffCanvas.binaryNoTextDiff')}</span>
+        </div>
+      </>
     );
   }
 

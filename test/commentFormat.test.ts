@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { StateStore } from '../src/server/stateStore.js';
 import {
+  computeCommentSnapshot,
   formatReviewNotes,
   getUnsentComments,
   isCommentUnsent,
@@ -112,7 +113,8 @@ describe('comment formatting & sent-snapshot dedup', () => {
     // Mark only c1 sent
     const afterSend = await store.markCommentsSent({
       workspacePath: ws,
-      commentIds: [c1.id],
+      scope: 'branch',
+      frozenComments: [{ id: c1.id, frozenSnapshot: computeCommentSnapshot(c1) }],
       sentTo: 'bot:dev-bot (Home)',
     });
 

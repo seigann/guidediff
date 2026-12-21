@@ -1,5 +1,9 @@
 import type http from 'node:http';
-import { formatReviewNotes, getUnsentComments } from '../../shared/commentFormat.js';
+import {
+  computeCommentSnapshot,
+  formatReviewNotes,
+  isCommentUnsent,
+} from '../../shared/commentFormat.js';
 import {
   buildGuideRequestInstruction,
   buildGuideSyncFooter,
@@ -8,10 +12,10 @@ import {
 import type {
   DeliverResponse,
   DeliveryTargetRequest,
-  DiffScope,
   GuideRequestResponse,
   OrcaTargetsResponse,
 } from '../../shared/types.js';
+import { getCommentFileFingerprint } from '../commentFingerprint.js';
 import {
   HttpError,
   readJsonBody,
@@ -172,20 +176,27 @@ export async function handleOrcaRoutes(
     ctx.inFlightDeliveries.add(lockKey);
     try {
       const wsState = await ctx.stateStore.getWorkspaceState(topology.rootPath);
-      const requestedIds = new Set(body.commentIds ?? []);
-      const candidates =
-        requestedIds.size > 0
-          ? wsState.comments.filter((c) => requestedIds.has(c.id))
-          : getUnsentComments(wsState.comments);
+      const resolvedScope = body.scope ?? 'branch';
+      const requestedIds = new Set(body.commentIds);
+      const candidates = wsState.comments.filter(
+        (comment) =>
+          comment.scope === resolvedScope &&
+          comment.status !== 'resolved' &&
+          (!requestedIds.size || requestedIds.has(comment.id)) &&
+          (body.resend ? Boolean(comment.body.trim()) : isCommentUnsent(comment)),
+      );
 
+      if (
+        body.expectedVersions &&
+        (candidates.length !== Object.keys(body.expectedVersions).length ||
+          candidates.some((c) => body.expectedVersions?.[c.id] !== c.updatedAt))
+      ) {
+        throw new HttpError(409, 'Selected comments changed. Refresh and try again.');
+      }
       if (candidates.length === 0) {
         sendError(res, 400, 'No unsent comments selected for delivery');
         return true;
       }
-
-      const candidateScopes = new Set(candidates.map((c) => c.scope));
-      const resolvedScope: DiffScope =
-        body.scope ?? (candidateScopes.size === 1 ? candidates[0].scope : 'branch');
 
       const [targets, existingGuide] = await Promise.all([
         ctx.getTargets(topology.rootPath, topology),
@@ -198,6 +209,46 @@ export async function handleOrcaRoutes(
         targetId,
         chatMode: botChatMode,
       });
+
+      const fileFingerprints = new Map<string, Promise<string | null>>();
+      const frozen = await Promise.all(
+        candidates.map(async (comment) => {
+          const key = JSON.stringify([comment.repoId, comment.filePath]);
+          let file = fileFingerprints.get(key);
+          if (!file) {
+            file = getCommentFileFingerprint(topology, comment);
+            fileFingerprints.set(key, file);
+          }
+          const fingerprint = await file;
+          const expected = body.expectedFileFingerprints?.[comment.id];
+          if (expected !== undefined && expected !== fingerprint) {
+            throw new HttpError(409, 'A selected file changed. Refresh and try again.');
+          }
+          return {
+            id: comment.id,
+            frozenSnapshot: computeCommentSnapshot(comment),
+            frozenFileFingerprint: fingerprint ?? undefined,
+          };
+        }),
+      );
+
+      // Fingerprinting and target lookup can wait on I/O. Revalidate the selected
+      // comments immediately before dispatching the message built from this snapshot.
+      const latest = await ctx.stateStore.getWorkspaceState(topology.rootPath);
+      const byId = new Map(latest.comments.map((c) => [c.id, c]));
+      if (
+        candidates.some((candidate) => {
+          const current = byId.get(candidate.id);
+          return (
+            !current ||
+            current.scope !== resolvedScope ||
+            current.status === 'resolved' ||
+            current.updatedAt !== candidate.updatedAt
+          );
+        })
+      ) {
+        throw new HttpError(409, 'Selected comments changed. Refresh and try again.');
+      }
 
       const formattedMessage = formatReviewNotes(candidates, {
         isMultiRepo: topology.mode === 'multi-repo',
@@ -225,7 +276,8 @@ export async function handleOrcaRoutes(
 
       const updatedComments = await ctx.stateStore.markCommentsSent({
         workspacePath: topology.rootPath,
-        commentIds: candidates.map((c) => c.id),
+        frozenComments: frozen,
+        scope: resolvedScope,
         sentTo: resolvedTarget.label,
       });
 

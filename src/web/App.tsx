@@ -12,6 +12,7 @@ import { Sidebar } from './components/Sidebar.js';
 import { StatusBar } from './components/StatusBar.js';
 import { TopBar } from './components/TopBar.js';
 import { createDiffWorker } from './diffWorker.js';
+import { CommentLifecycleContext, useCommentLifecycle } from './hooks/useCommentLifecycle.js';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts.js';
 import { useReviewPreferences } from './preferences.js';
 import {
@@ -148,10 +149,8 @@ export const App: React.FC = () => {
     });
   }, [orderedVisibleFiles, store.collapsedCards]);
 
-  const unsentComments = useMemo(
-    () => getUnsentComments(store.review?.comments ?? []),
-    [store.review?.comments],
-  );
+  const lifecycle = useCommentLifecycle(mutationsDisabled ? null : store.review, store.scope);
+  const unsentComments = useMemo(() => getUnsentComments(lifecycle.active), [lifecycle.active]);
 
   const copyTextToClipboard = useCallback(
     async (text: string) => {
@@ -205,7 +204,7 @@ export const App: React.FC = () => {
     [prefs.diff.lineDiffType],
   );
 
-  return (
+  const content = (
     <WorkerPoolContextProvider poolOptions={poolOptions} highlighterOptions={highlighterOptions}>
       <div className="vs-app" data-vs-theme={prefs.theme}>
         <TopBar
@@ -217,7 +216,7 @@ export const App: React.FC = () => {
           rightDrawerOpen={store.rightDrawerOpen}
           onlyUnviewed={store.onlyUnviewed}
           allCollapsed={allCollapsed}
-          totalComments={store.review?.comments.length ?? 0}
+          totalComments={lifecycle.active.length}
           unsentCount={unsentComments.length}
           orcaAvailable={store.review?.orcaAvailable ?? false}
           theme={prefs.theme}
@@ -275,7 +274,7 @@ export const App: React.FC = () => {
               <Sidebar
                 topology={store.review.workspace}
                 repos={store.review.repos}
-                comments={store.review.comments}
+                comments={lifecycle.active}
                 scope={store.scope}
                 streamMode={store.streamMode}
                 guide={store.review.guide}
@@ -310,7 +309,7 @@ export const App: React.FC = () => {
               scope={store.review.scope}
               topology={store.review.workspace}
               repos={store.review.repos}
-              comments={store.review.comments}
+              comments={lifecycle.active}
               guide={store.review.guide}
               guideReadingMode={prefs.guideReadingMode}
               activeChapterId={store.activeChapterId ?? navigableGuideChapterIds[0] ?? null}
@@ -364,10 +363,16 @@ export const App: React.FC = () => {
               guide={store.review.guide}
               orcaAvailable={store.review.orcaAvailable}
               cliBin={store.review.cliBin}
-              comments={store.review.comments}
+              comments={lifecycle.scoped}
               onChangeTab={store.setRightDrawerTab}
               onClose={() => store.setRightDrawerOpen(false)}
-              onJumpToComment={(comment) => store.jumpToComment(comment, prefs.list.autoMarkViewed)}
+              onJumpToComment={(comment) =>
+                store.jumpToComment(
+                  comment,
+                  prefs.list.autoMarkViewed,
+                  lifecycle.byId.get(comment.id)?.anchorStale,
+                )
+              }
               onCreateGlobalComment={store.createGlobalComment}
               onEditComment={store.editComment}
               onDeleteComment={store.deleteComment}
@@ -413,5 +418,11 @@ export const App: React.FC = () => {
         )}
       </div>
     </WorkerPoolContextProvider>
+  );
+
+  return (
+    <CommentLifecycleContext.Provider value={lifecycle.byId}>
+      {content}
+    </CommentLifecycleContext.Provider>
   );
 };

@@ -239,6 +239,24 @@ describe('Zustand reviewStore state transitions & selectors', () => {
   it('tracks in-flight delivery lock per workspace+scope and skips duplicate concurrent sends', async () => {
     const fileA = makeFile({ path: 'src/a.ts' });
     const review = makeReview([fileA]);
+    const deliveredComment: ReviewComment = {
+      workspacePath: '/workspace/demo',
+      id: 'c1',
+      repoId: 'demo',
+      repoName: 'demo',
+      filePath: 'src/a.ts',
+      prefixedPath: 'src/a.ts',
+      scope: 'branch',
+      side: 'new',
+      startLine: 1,
+      endLine: 1,
+      body: 'Delivered note',
+      createdAt: '2026-12-14T00:00:00.000Z',
+      updatedAt: '2026-12-14T00:00:00.000Z',
+      sentAt: '2026-12-14T00:01:00.000Z',
+      sentTo: 'codex · worker',
+    };
+    review.comments = [{ ...deliveredComment, sentAt: undefined, sentTo: undefined }];
     useReviewStore.setState({ review, wsPath: '/workspace/demo', scope: 'branch' });
 
     let resolveFetch!: (value: Response) => void;
@@ -268,23 +286,6 @@ describe('Zustand reviewStore state transitions & selectors', () => {
     const second = await useReviewStore.getState().deliverPendingComments(deliverParams);
     expect(second).toEqual({ ok: false, skipped: true });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-
-    const deliveredComment: ReviewComment = {
-      id: 'c1',
-      repoId: 'demo',
-      repoName: 'demo',
-      filePath: 'src/a.ts',
-      prefixedPath: 'src/a.ts',
-      scope: 'branch',
-      side: 'new',
-      startLine: 1,
-      endLine: 1,
-      body: 'Delivered note',
-      createdAt: '2026-12-14T00:00:00.000Z',
-      updatedAt: '2026-12-14T00:00:00.000Z',
-      sentAt: '2026-12-14T00:01:00.000Z',
-      sentTo: 'codex · worker',
-    };
 
     resolveFetch(
       new Response(

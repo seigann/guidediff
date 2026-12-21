@@ -179,6 +179,7 @@ export const DeliverTab: React.FC<DeliverTabProps> = ({
       scope,
       target: selectedTarget,
       commentIds: unsent.map((c) => c.id),
+      expectedVersions: Object.fromEntries(unsent.map((c) => [c.id, c.updatedAt])),
       headerNote: headerNote.trim() || undefined,
     });
     if (result.skipped) return;

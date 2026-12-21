@@ -28,7 +28,7 @@ export function computeCommentSnapshot(
 }
 
 export function isCommentUnsent(comment: ReviewComment): boolean {
-  if (!comment.body.trim()) return false;
+  if (comment.status === 'resolved' || !comment.body.trim()) return false;
   const current = computeCommentSnapshot(comment);
   return comment.sentSnapshot !== current;
 }

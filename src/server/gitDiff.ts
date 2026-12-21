@@ -841,13 +841,15 @@ export async function getRepoDiffSummary(params: {
   return repo;
 }
 
-export async function getSingleFileDiff(params: {
+interface SingleDiffParams {
   member: RepoMember;
   scope: DiffScope;
   filePath: string;
   oldPath?: string;
   signal?: AbortSignal;
-}): Promise<FileDiffResponse> {
+}
+
+async function readSingleFileDiff(params: SingleDiffParams, limit?: PatchLimit) {
   const { member, scope, filePath, oldPath, signal } = params;
   const repo = member.checkoutPath;
   assertSafeRepoPath(repo, filePath);
@@ -887,16 +889,20 @@ export async function getSingleFileDiff(params: {
     (disk?.kind === 'file' || disk?.kind === 'symlink')
       ? disk
       : undefined;
-  if (!tracked && !untracked)
-    throw new Error(`File not found or unreadable in repository: ${filePath}`);
+  if (!tracked && !untracked) return null;
 
-  const { fingerprint, isBinary, rawPatch } = await readFileDiff(
-    repo,
-    diffTarget,
-    { path: filePath, tracked, untracked },
-    MAX_DETAIL_PATCH,
-    signal,
-  );
+  return readFileDiff(repo, diffTarget, { path: filePath, tracked, untracked }, limit, signal);
+}
+
+export async function getCurrentFileFingerprint(params: SingleDiffParams): Promise<string | null> {
+  return (await readSingleFileDiff(params))?.fingerprint ?? null;
+}
+
+export async function getSingleFileDiff(params: SingleDiffParams): Promise<FileDiffResponse> {
+  const { member, filePath } = params;
+  const diff = await readSingleFileDiff(params, MAX_DETAIL_PATCH);
+  if (!diff) throw new Error('File not found or unreadable in repository: ' + filePath);
+  const { fingerprint, isBinary, rawPatch } = diff;
   return {
     fileId: `${member.id}:${filePath}`,
     repoId: member.id,
@@ -929,6 +935,7 @@ export async function getFileContent(params: {
         side,
         totalLines: 0,
         truncated: false,
+        available: diskEntry.kind === 'missing',
         lines: [],
       };
     }
@@ -942,6 +949,7 @@ export async function getFileContent(params: {
         side,
         totalLines: 0,
         truncated: byteTruncated,
+        available: false,
         lines: [],
       };
     }
@@ -972,6 +980,7 @@ export async function getFileContent(params: {
       side,
       totalLines: 0,
       truncated: false,
+      available: false,
       lines: [],
     };
   }
@@ -983,6 +992,7 @@ export async function getFileContent(params: {
       side,
       totalLines: 0,
       truncated: false,
+      available: false,
       lines: [],
     };
   }

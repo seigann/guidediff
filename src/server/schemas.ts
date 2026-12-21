@@ -39,10 +39,41 @@ export const createCommentSchema = z.object({
   body: nonEmptyTrimmedString('body'),
 });
 
-export const updateCommentSchema = z.object({
-  ws: nonEmptyTrimmedString('ws'),
-  body: nonEmptyTrimmedString('body'),
-});
+const expectedVersion = nonEmptyTrimmedString('expectedVersion');
+const commentIds = z
+  .array(nonEmptyRawString('commentIds'))
+  .min(1)
+  .refine((ids) => new Set(ids).size === ids.length, { message: 'Duplicate comment IDs' });
+
+export const updateCommentSchema = z.union([
+  z.strictObject({
+    ws: nonEmptyTrimmedString('ws'),
+    scope: diffScopeSchema.optional(),
+    expectedVersion: expectedVersion.optional(),
+    body: nonEmptyTrimmedString('body'),
+  }),
+  z.strictObject({
+    ws: nonEmptyTrimmedString('ws'),
+    scope: diffScopeSchema,
+    expectedVersion,
+    action: z.enum(['resolve', 'reopen', 'acknowledge-change', 'mark-unsent']),
+    expectedFileFingerprint: z.string().nullable().optional(),
+  }),
+]);
+
+export const commentBatchSchema = z
+  .strictObject({
+    ws: nonEmptyTrimmedString('ws'),
+    scope: diffScopeSchema,
+    commentIds,
+    expectedVersions: z.record(z.string(), expectedVersion),
+  })
+  .refine(
+    ({ commentIds, expectedVersions }) =>
+      Object.keys(expectedVersions).length === commentIds.length &&
+      commentIds.every((id) => Object.hasOwn(expectedVersions, id)),
+    { message: 'A version is required for every selected comment' },
+  );
 
 const deliverSessionTargetSchema = z.object({
   type: z.literal('session'),
@@ -63,14 +94,21 @@ export const deliverTargetSchema = z.discriminatedUnion('type', [
   deliverBotTargetSchema,
 ]);
 
-export const deliverRequestSchema = z.object({
-  ws: nonEmptyTrimmedString('ws'),
-  scope: diffScopeSchema.optional(),
-  target: deliverTargetSchema,
-  commentIds: z.array(z.string()).optional(),
-  headerNote: z.string().optional(),
-  subject: z.string().optional(),
-});
+export const deliverRequestSchema = z
+  .object({
+    ws: nonEmptyTrimmedString('ws'),
+    scope: diffScopeSchema.optional(),
+    target: deliverTargetSchema,
+    commentIds: commentIds.optional(),
+    resend: z.boolean().optional(),
+    expectedVersions: z.record(z.string(), expectedVersion).optional(),
+    expectedFileFingerprints: z.record(z.string(), z.string().nullable()).optional(),
+    headerNote: z.string().optional(),
+    subject: z.string().optional(),
+  })
+  .refine((body) => !body.resend || body.commentIds !== undefined, {
+    message: 'Resending requires explicit comment IDs',
+  });
 
 export const guideRequestSchema = z.object({
   workspace: nonEmptyTrimmedString('workspace'),

@@ -11,7 +11,7 @@ import {
   FileDiff as PierreFileDiff,
 } from '@pierre/diffs/react';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { splitPathParts } from '../../../shared/fileTree.js';
 import type {
@@ -22,6 +22,7 @@ import type {
   ThemeMode,
 } from '../../../shared/types.js';
 import { buildDiffUnsafeCSS } from '../../diffWorker.js';
+import { CommentLifecycleContext } from '../../hooks/useCommentLifecycle.js';
 import type { DiffDisplayOptions } from '../../preferences.js';
 import { draftRangeKey, useDiffDraftStore } from '../../store/diffDraftStore.js';
 import { type DiffSurface, useReviewStore } from '../../store/reviewStore.js';
@@ -185,13 +186,12 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
 
   const lineToneMap = useMemo(() => buildLineToneMap(parsedFileDiff), [parsedFileDiff]);
 
-  const fileLevelComments = useMemo(
-    () => comments.filter((c) => c.startLine === 0 && c.endLine === 0),
-    [comments],
-  );
+  const lifecycle = useContext(CommentLifecycleContext);
+  const fileLevelComments = comments.filter((c) => c.startLine === 0 && c.endLine === 0);
+  const staleComments = comments.filter((c) => c.startLine > 0 && lifecycle.get(c.id)?.anchorStale);
   const lineComments = useMemo(
-    () => comments.filter((c) => !(c.startLine === 0 && c.endLine === 0)),
-    [comments],
+    () => comments.filter((c) => c.startLine > 0 && !lifecycle.get(c.id)?.anchorStale),
+    [comments, lifecycle],
   );
 
   // Sync hover-range highlight onto matching shadow DOM lines right above comment cards
@@ -499,7 +499,10 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
     ],
   );
 
-  const showFileThreads = fileLevelComments.length > 0 || Boolean(draftSelection?.isFileLevel);
+  const showFileThreads =
+    fileLevelComments.length > 0 ||
+    staleComments.length > 0 ||
+    Boolean(draftSelection?.isFileLevel);
 
   const fileThreadsBlock = showFileThreads ? (
     <div className="vs-file-threads" data-testid={`file-threads-${file.id}`}>
@@ -512,6 +515,20 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
           onDelete={onDeleteComment}
           onCopy={onCopyText}
         />
+      )}
+      {staleComments.length > 0 && (
+        <div className="vs-stale-comments" data-testid={'stale-comments-' + file.id}>
+          <div className="vs-stale-comments-label">{t('comments.staleAnchors')}</div>
+          <CommentThread
+            draftKey={draftKey}
+            comments={staleComments}
+            fileName={baseName}
+            showSnippet
+            onEdit={onEditComment}
+            onDelete={onDeleteComment}
+            onCopy={onCopyText}
+          />
+        </div>
       )}
       {draftSelection?.isFileLevel && (
         <CommentComposer

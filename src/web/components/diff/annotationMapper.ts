@@ -16,7 +16,7 @@ export function fromAnnotationSide(side?: AnnotationSide): CommentSide {
   return side === 'deletions' ? 'old' : 'new';
 }
 
-function* patchLines(diff: FileDiffMetadata, side: CommentSide) {
+export function* patchLines(diff: FileDiffMetadata, side: CommentSide) {
   const old = side === 'old';
   const lines = old ? diff.deletionLines : diff.additionLines;
   for (const hunk of diff.hunks) {
@@ -44,32 +44,27 @@ export function extractLinesSnippet(
   }
 
   const fullText = sel.side === 'old' ? oldFileText : newFileText;
-  if (fullText) {
-    const split = fullText.replace(/\r\n/g, '\n').split('\n');
-    const formatted: string[] = [];
-    const raw: string[] = [];
-    for (let ln = sel.startLine; ln <= Math.min(sel.endLine, sel.startLine + 7); ln += 1) {
-      const code = split[ln - 1];
-      if (code !== undefined) {
-        formatted.push(`${ln}: ${code}`);
-        raw.push(code);
-      }
-    }
-    if (formatted.length > 0) {
-      return { formatted: formatted.join('\n'), raw: raw.join('\n') };
-    }
-  }
-
+  const fullLines = fullText?.replace(/\r\n/g, '\n').split('\n');
+  const candidates = fullLines
+    ? fullLines.slice(sel.startLine - 1, sel.endLine).map((text, offset) => ({
+        text,
+        number: sel.startLine + offset,
+      }))
+    : diff
+      ? patchLines(diff, sel.side)
+      : [];
   const formatted: string[] = [];
   const raw: string[] = [];
-  if (diff) {
-    for (const { number, text } of patchLines(diff, sel.side)) {
-      if (number > Math.min(sel.endLine, sel.startLine + 7)) break;
-      if (number >= sel.startLine && text !== undefined) {
-        formatted.push(`${number}: ${text}`);
-        raw.push(text);
-      }
-    }
+  let length = 0;
+  for (const { number, text } of candidates) {
+    if (number > sel.endLine) break;
+    if (number < sel.startLine || text === undefined) continue;
+    const line = String(number) + ': ' + text;
+    // Keep the selection useful without letting a generated line exceed the request limit.
+    length += line.length + 1;
+    if (length > 32_000) break;
+    formatted.push(line);
+    if (raw.length < 8) raw.push(text);
   }
   return { formatted: formatted.join('\n'), raw: raw.join('\n') };
 }

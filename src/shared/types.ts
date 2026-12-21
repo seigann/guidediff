@@ -82,6 +82,9 @@ export interface ViewedRecord {
   viewedAt: string;
 }
 
+export type CommentAction = 'resolve' | 'reopen' | 'acknowledge-change' | 'mark-unsent';
+export type CommentBatchAction = 'resolve-batch' | 'clear-history';
+
 export interface ReviewComment {
   id: string;
   workspacePath: string;
@@ -97,6 +100,11 @@ export interface ReviewComment {
   body: string;
   createdAt: string;
   updatedAt: string;
+  status?: 'open' | 'resolved';
+  sentFileFingerprint?: string;
+  resolvedAt?: string;
+  resolvedReason?: 'manual' | 'batch';
+  acknowledgedFileFingerprint?: string;
   sentSnapshot?: string;
   sentAt?: string;
   sentTo?: string;
@@ -258,6 +266,7 @@ export interface FileContentResponse {
   side: CommentSide;
   totalLines: number;
   truncated: boolean;
+  available?: boolean;
   lines: string[];
 }
 
@@ -320,6 +329,9 @@ export interface DeliverRequest {
   scope?: DiffScope;
   target: DeliveryTargetRequest;
   commentIds: string[];
+  resend?: boolean;
+  expectedVersions?: Record<string, string>;
+  expectedFileFingerprints?: Record<string, string | null>;
   headerNote?: string;
   subject?: string;
 }

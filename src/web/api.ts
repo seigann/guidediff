@@ -1,4 +1,6 @@
 import type {
+  CommentAction,
+  CommentBatchAction,
   CommentSide,
   DeliverRequest,
   DeliverResponse,
@@ -13,6 +15,15 @@ import type {
   WorkspaceReviewResponse,
 } from '../shared/types.js';
 
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -23,7 +34,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw new ApiError(res.status, data.error || `Request failed (${res.status})`);
   }
   return data;
 }
@@ -63,10 +74,12 @@ export function fetchFileContent(
   scope: DiffScope,
   side: CommentSide,
   oldPath?: string,
+  options?: { fingerprint: string; signal: AbortSignal },
 ): Promise<FileContentResponse> {
   const q = new URLSearchParams({ ws, repo, path: filePath, scope, side });
   if (oldPath) q.set('oldPath', oldPath);
-  return apiFetch(`/api/file-content?${q.toString()}`);
+  if (options) q.set('fingerprint', options.fingerprint);
+  return apiFetch(`/api/file-content?${q.toString()}`, { signal: options?.signal });
 }
 
 export function setFileViewed(params: {
@@ -102,14 +115,36 @@ export function createComment(params: {
   });
 }
 
-export function updateComment(params: {
+export function updateComment({
+  commentId,
+  ...payload
+}: {
   ws: string;
+  scope: DiffScope;
   commentId: string;
-  body: string;
-}): Promise<{ comment: ReviewComment; comments: ReviewComment[] }> {
-  return apiFetch(`/api/comments/${encodeURIComponent(params.commentId)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ ws: params.ws, body: params.body }),
+  expectedVersion: string;
+} & (
+  | { body: string }
+  | { action: CommentAction; expectedFileFingerprint?: string | null }
+)): Promise<{ comment: ReviewComment; comments: ReviewComment[] }> {
+  return apiFetch(`/api/comments/${encodeURIComponent(commentId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function changeCommentBatch(
+  action: CommentBatchAction,
+  params: {
+    ws: string;
+    scope: DiffScope;
+    commentIds: string[];
+    expectedVersions: Record<string, string>;
+  },
+): Promise<{ comments: ReviewComment[] }> {
+  return apiFetch(`/api/comments/${action}`, {
+    method: 'POST',
+    body: JSON.stringify(params),
   });
 }
 

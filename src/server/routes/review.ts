@@ -1,13 +1,17 @@
 import type http from 'node:http';
-import { readJsonBody, sendError, sendJson } from '../http/security.js';
+import { isCommentUnsent, isGlobalComment } from '../../shared/commentFormat.js';
+import { FILE_OUTSIDE_SCOPE } from '../../shared/commentLifecycle.js';
+import { getCommentFileFingerprint } from '../commentFingerprint.js';
+import { HttpError, readJsonBody, sendError, sendJson } from '../http/security.js';
 import {
+  commentBatchSchema,
   createCommentSchema,
   parseRequestBody,
   parseScope,
   updateCommentSchema,
   viewedSchema,
 } from '../schemas.js';
-import { resolveCanonicalWorkspaceRoot } from '../workspace.js';
+import { detectWorkspaceTopology, resolveCanonicalWorkspaceRoot } from '../workspace.js';
 import type { ReviewRouteContext } from './context.js';
 
 export async function handleReviewRoutes(
@@ -61,17 +65,66 @@ export async function handleReviewRoutes(
     return true;
   }
 
+  if (
+    method === 'POST' &&
+    (pathname === '/api/comments/resolve-batch' || pathname === '/api/comments/clear-history')
+  ) {
+    const body = parseRequestBody(
+      commentBatchSchema,
+      await readJsonBody(req, {
+        requireJsonContentType: true,
+      }),
+    );
+    const workspacePath = await resolveCanonicalWorkspaceRoot(body.ws);
+    const action = pathname.endsWith('/resolve-batch') ? 'resolve-batch' : 'clear-history';
+    const comments = await ctx.stateStore.changeCommentsInBatch({ ...body, workspacePath, action });
+    sendJson(res, 200, { comments });
+    return true;
+  }
+
   const commentIdMatch = pathname.match(/^\/api\/comments\/([^/]+)$/);
   if (commentIdMatch && (method === 'PUT' || method === 'PATCH')) {
     const commentId = decodeURIComponent(commentIdMatch[1]);
     const raw = await readJsonBody(req);
     const body = parseRequestBody(updateCommentSchema, raw);
+    if ('action' in body && method !== 'PATCH')
+      throw new HttpError(405, 'Comment actions require PATCH');
     const canonicalWs = await resolveCanonicalWorkspaceRoot(body.ws);
-    const updated = await ctx.stateStore.updateComment({
+    const base = {
       workspacePath: canonicalWs,
       commentId,
-      body: body.body,
-    });
+      scope: body.scope,
+      expectedVersion: body.expectedVersion,
+    };
+    let acknowledgedFingerprint: string | undefined;
+    if ('action' in body && body.action === 'acknowledge-change') {
+      const state = await ctx.stateStore.getWorkspaceState(canonicalWs);
+      const comment = state.comments.find((c) => c.id === commentId && c.scope === body.scope);
+      if (!comment) throw new HttpError(404, 'Comment not found');
+      if (
+        comment.status === 'resolved' ||
+        comment.updatedAt !== body.expectedVersion ||
+        !comment.sentFileFingerprint ||
+        isGlobalComment(comment) ||
+        isCommentUnsent(comment)
+      ) {
+        throw new HttpError(409, 'Comment changed. Refresh and try again.');
+      }
+      const topology = await detectWorkspaceTopology(canonicalWs);
+      const fingerprint = await getCommentFileFingerprint(topology, comment);
+      if (
+        body.expectedFileFingerprint !== undefined &&
+        body.expectedFileFingerprint !== fingerprint
+      ) {
+        throw new HttpError(409, 'The selected file changed. Refresh and try again.');
+      }
+      acknowledgedFingerprint = fingerprint ?? FILE_OUTSIDE_SCOPE;
+    }
+    const updated = await ctx.stateStore.updateComment(
+      'body' in body
+        ? { ...base, body: body.body }
+        : { ...base, action: body.action, acknowledgedFingerprint },
+    );
     if (!updated.comment) {
       sendError(res, 404, 'Comment not found');
       return true;

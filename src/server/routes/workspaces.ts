@@ -6,7 +6,12 @@ import {
   type WorkspaceListItem,
   type WorkspaceReviewResponse,
 } from '../../shared/types.js';
-import { getFileContent, getSingleFileDiff, getWorkspaceDiffSummaries } from '../gitDiff.js';
+import {
+  getCurrentFileFingerprint,
+  getFileContent,
+  getSingleFileDiff,
+  getWorkspaceDiffSummaries,
+} from '../gitDiff.js';
 import { collectWorkspaceScanErrors, reconcileGuide } from '../guide.js';
 import { LOOPBACK_HOST, sendError, sendJson } from '../http/security.js';
 import { parseScope } from '../schemas.js';
@@ -124,7 +129,7 @@ export async function handleWorkspaceRoutes(
       orcaAvailable: ctx.checkOrcaAvailable(),
       cliBin: ctx.getCliBin(),
       repos,
-      comments: wsState.comments,
+      comments: wsState.comments.filter((comment) => comment.scope === scope),
       summary: {
         totalFiles,
         viewedFiles,
@@ -194,7 +199,20 @@ export async function handleWorkspaceRoutes(
       sendError(res, 404, `Repo not found in workspace: ${repoId}`);
       return true;
     }
-    const content = await getFileContent({ member, scope, filePath, side, oldPath });
+    const expectedFingerprint = url.searchParams.get('fingerprint');
+    const file = { member, scope, filePath, oldPath };
+    const stillCurrent = async () =>
+      expectedFingerprint === null ||
+      (await getCurrentFileFingerprint(file)) === expectedFingerprint;
+    if (!(await stillCurrent())) {
+      sendError(res, 409, 'The selected file changed. Refresh and try again.');
+      return true;
+    }
+    const content = await getFileContent({ ...file, side });
+    if (!(await stillCurrent())) {
+      sendError(res, 409, 'The selected file changed. Refresh and try again.');
+      return true;
+    }
     sendJson(res, 200, content);
     return true;
   }

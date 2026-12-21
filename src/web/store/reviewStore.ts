@@ -1,5 +1,8 @@
 import { create } from 'zustand';
+import { isGlobalComment } from '../../shared/commentFormat.js';
 import {
+  type CommentAction,
+  type CommentBatchAction,
   type CommentSide,
   type DeliveryTargetRequest,
   type DiffFileSummary,
@@ -13,6 +16,8 @@ import {
   type WorkspaceReviewResponse,
 } from '../../shared/types.js';
 import {
+  ApiError,
+  changeCommentBatch,
   createComment,
   deleteComment,
   deliverNotes,
@@ -54,6 +59,7 @@ export interface DeliverPendingCommentsParams {
   scope: DiffScope;
   target: DeliveryTargetRequest;
   commentIds: string[];
+  expectedVersions?: Record<string, string>;
   headerNote?: string;
 }
 
@@ -186,10 +192,12 @@ export interface ReviewStoreState {
   createGlobalComment: (body: string) => Promise<void>;
   editComment: (commentId: string, body: string) => Promise<void>;
   deleteComment: (commentId: string) => Promise<void>;
+  changeComment: (comment: ReviewComment, action: CommentAction) => Promise<void>;
+  changeComments: (comments: ReviewComment[], action: CommentBatchAction) => Promise<boolean>;
   deliverPendingComments: (
     params: DeliverPendingCommentsParams,
   ) => Promise<DeliverPendingCommentsResult>;
-  jumpToComment: (comment: ReviewComment, autoMarkViewed?: boolean) => void;
+  jumpToComment: (comment: ReviewComment, autoMarkViewed?: boolean, fileOnly?: boolean) => void;
 
   resetStore: (initialUrl?: {
     wsPath?: string;
@@ -402,6 +410,25 @@ function applyViewedStateLocal(
       changedSinceViewedFiles: Math.max(0, review.summary.changedSinceViewedFiles + changedDelta),
     },
   };
+}
+
+function mergeCommentUpdates(review: WorkspaceReviewResponse | null, updates: ReviewComment[]) {
+  if (!review) return review;
+  const byId = new Map(updates.map((comment) => [comment.id, comment]));
+  return {
+    ...review,
+    comments: review.comments.map((comment) => {
+      const next = byId.get(comment.id);
+      return next && next.scope === comment.scope && next.updatedAt >= comment.updatedAt
+        ? next
+        : comment;
+    }),
+  };
+}
+
+function commentError(err: unknown): string {
+  if (err instanceof ApiError && err.status === 409) return i18n.t('comments.versionChanged');
+  return err instanceof Error ? err.message : i18n.t('comments.lifecycleError');
 }
 
 export const useReviewStore = create<ReviewStoreState>((set, get) => {
@@ -1040,7 +1067,9 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       });
       if (reqSeq !== get()._internal.loadSeq) return;
       set((s) => ({
-        review: s.review ? { ...s.review, comments: res.comments } : s.review,
+        review: s.review
+          ? { ...s.review, comments: [...s.review.comments, res.comment] }
+          : s.review,
       }));
       get().showToast(i18n.t('app.commentAdded'));
     },
@@ -1064,35 +1093,126 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       });
       if (reqSeq !== get()._internal.loadSeq) return;
       set((s) => ({
-        review: s.review ? { ...s.review, comments: res.comments } : s.review,
+        review: s.review
+          ? { ...s.review, comments: [...s.review.comments, res.comment] }
+          : s.review,
       }));
       get().showToast(i18n.t('app.globalCommentAdded'));
     },
 
     editComment: async (commentId, body) => {
       const state = get();
-      const effectiveWs = selectEffectiveWs(state);
-      if (!effectiveWs || selectMutationsDisabled(state)) return;
+      const ws = selectEffectiveWs(state);
+      const scope = state.scope;
+      const comment = state.review?.comments.find((c) => c.id === commentId && c.scope === scope);
+      if (!ws || !comment || selectMutationsDisabled(state)) return;
       const reqSeq = state._internal.loadSeq;
-      const res = await updateComment({ ws: effectiveWs, commentId, body });
-      if (reqSeq !== get()._internal.loadSeq) return;
-      set((s) => ({
-        review: s.review ? { ...s.review, comments: res.comments } : s.review,
-      }));
-      get().showToast(i18n.t('app.commentUpdated'));
+      try {
+        const res = await updateComment({
+          ws,
+          scope,
+          commentId,
+          expectedVersion: comment.updatedAt,
+          body,
+        });
+        if (reqSeq !== get()._internal.loadSeq || scope !== get().scope) return;
+        set((s) => ({ review: mergeCommentUpdates(s.review, [res.comment]) }));
+        get().showToast(i18n.t('app.commentUpdated'));
+      } catch (err) {
+        get().showToast(commentError(err), true);
+        throw err;
+      }
     },
 
     deleteComment: async (commentId) => {
       const state = get();
       const effectiveWs = selectEffectiveWs(state);
-      if (!effectiveWs || selectMutationsDisabled(state)) return;
+      const comment = state.review?.comments.find(
+        (c) => c.id === commentId && c.scope === state.scope,
+      );
+      if (!effectiveWs || !comment || selectMutationsDisabled(state)) return;
       const reqSeq = state._internal.loadSeq;
-      const res = await deleteComment({ ws: effectiveWs, commentId });
-      if (reqSeq !== get()._internal.loadSeq) return;
-      set((s) => ({
-        review: s.review ? { ...s.review, comments: res.comments } : s.review,
-      }));
-      get().showToast(i18n.t('app.commentDeleted'));
+      try {
+        const res = await deleteComment({ ws: effectiveWs, commentId });
+        if (reqSeq !== get()._internal.loadSeq || !res.deleted) return;
+        set((s) => ({
+          review: s.review
+            ? { ...s.review, comments: s.review.comments.filter((c) => c.id !== commentId) }
+            : null,
+        }));
+        get().showToast(i18n.t('app.commentDeleted'));
+      } catch (err) {
+        get().showToast(commentError(err), true);
+      }
+    },
+
+    changeComment: async (comment, action) => {
+      const state = get();
+      const ws = selectEffectiveWs(state);
+      const scope = state.scope;
+      if (!ws || comment.scope !== scope || selectMutationsDisabled(state)) return;
+      const reqSeq = state._internal.loadSeq;
+      const file = state.review?.repos
+        .find((repo) => repo.id === comment.repoId)
+        ?.files.find((candidate) => candidate.path === comment.filePath);
+      try {
+        const result = await updateComment({
+          ws,
+          scope,
+          commentId: comment.id,
+          expectedVersion: comment.updatedAt,
+          action,
+          ...(action === 'acknowledge-change'
+            ? { expectedFileFingerprint: file?.fingerprint ?? null }
+            : {}),
+        });
+        if (reqSeq !== get()._internal.loadSeq || scope !== get().scope) return;
+        set((s) => ({ review: mergeCommentUpdates(s.review, [result.comment]) }));
+      } catch (err) {
+        if (reqSeq === get()._internal.loadSeq) get().showToast(commentError(err), true);
+      }
+    },
+
+    changeComments: async (comments, action) => {
+      const state = get();
+      const ws = selectEffectiveWs(state);
+      const scope = state.scope;
+      if (
+        !ws ||
+        !comments.length ||
+        comments.some((comment) => comment.scope !== scope) ||
+        selectMutationsDisabled(state)
+      )
+        return false;
+      const reqSeq = state._internal.loadSeq;
+      const commentIds = new Set(comments.map((comment) => comment.id));
+      try {
+        const result = await changeCommentBatch(action, {
+          ws,
+          scope,
+          commentIds: [...commentIds],
+          expectedVersions: Object.fromEntries(
+            comments.map((comment) => [comment.id, comment.updatedAt]),
+          ),
+        });
+        if (reqSeq !== get()._internal.loadSeq || scope !== get().scope) return false;
+        set((s) => ({
+          review:
+            action === 'clear-history' && s.review
+              ? {
+                  ...s.review,
+                  comments: s.review.comments.filter((comment) => !commentIds.has(comment.id)),
+                }
+              : mergeCommentUpdates(
+                  s.review,
+                  result.comments.filter((comment) => commentIds.has(comment.id)),
+                ),
+        }));
+        return true;
+      } catch (err) {
+        if (reqSeq === get()._internal.loadSeq) get().showToast(commentError(err), true);
+        return false;
+      }
     },
 
     deliverPendingComments: async (params) => {
@@ -1106,12 +1226,23 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       }));
 
       try {
+        const review = get().review;
+        const requested = new Set(params.commentIds);
+        const selected =
+          review?.comments.filter((c) => c.scope === params.scope && requested.has(c.id)) ?? [];
+        const expectedFileFingerprints = new Map<string, string | null>();
+        for (const comment of selected) {
+          if (isGlobalComment(comment)) continue;
+          const repo = review?.repos.find((repo) => repo.id === comment.repoId);
+          if (!repo || repo.error || repo.scanErrors?.length) continue;
+          const file = repo.files.find((file) => file.path === comment.filePath);
+          expectedFileFingerprints.set(comment.id, file?.fingerprint ?? null);
+        }
         const res = await deliverNotes({
-          ws: params.ws,
-          scope: params.scope,
-          target: params.target,
-          commentIds: params.commentIds,
-          headerNote: params.headerNote,
+          ...params,
+          expectedVersions:
+            params.expectedVersions ?? Object.fromEntries(selected.map((c) => [c.id, c.updatedAt])),
+          expectedFileFingerprints: Object.fromEntries(expectedFileFingerprints),
         });
 
         const current = get();
@@ -1120,7 +1251,10 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
 
         if (isStillOrigin) {
           set((s) => ({
-            review: s.review ? { ...s.review, comments: res.comments } : s.review,
+            review: mergeCommentUpdates(
+              s.review,
+              res.comments.filter((c) => requested.has(c.id)),
+            ),
           }));
           get().showToast(
             i18n.t('drawer.deliveredToast', {
@@ -1135,7 +1269,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
         const current = get();
         const isStillOrigin =
           selectEffectiveWs(current) === params.ws && current.scope === params.scope;
-        const message = err instanceof Error ? err.message : i18n.t('drawer.sendFailed');
+        const message = commentError(err);
         return { ok: false, stale: !isStillOrigin, error: message };
       } finally {
         set((s) => {
@@ -1145,8 +1279,9 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       }
     },
 
-    jumpToComment: (comment, autoMarkViewed = false) => {
+    jumpToComment: (comment, autoMarkViewed = false, fileOnly = false) => {
       const state = get();
+      if (comment.scope !== state.scope || comment.status === 'resolved') return;
       const targetId = `${comment.repoId}:${comment.filePath}`;
       const file = selectAllFiles(state.review).find((f) => f.id === targetId);
       if (!file) return;
@@ -1174,7 +1309,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
           next.focusedViewModes = { ...s.focusedViewModes, [targetId]: 'diff' };
         }
 
-        if (comment.endLine > 0) {
+        if (!fileOnly && comment.endLine > 0) {
           next.flashLineTarget = {
             fileId: targetId,
             side: comment.side,

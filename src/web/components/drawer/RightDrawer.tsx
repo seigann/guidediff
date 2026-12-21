@@ -234,7 +234,9 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
             onClick={() => onChangeTab('comments')}
             data-testid="drawer-tab-comments"
           >
-            {t('drawer.tabComments', { count: comments.length })}
+            {t('drawer.tabComments', {
+              count: comments.filter((comment) => comment.status !== 'resolved').length,
+            })}
           </button>
 
           <button
@@ -262,6 +264,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
 
       {activeTab === 'comments' ? (
         <NotesListTab
+          key={wsPath + ':' + scope}
           sortedComments={sortedComments}
           unsentCount={unsent.length}
           formattedCopyText={formattedCopyText}

@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import fsSync, { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { computeCommentSnapshot } from '../shared/commentFormat.js';
 import { DEFAULT_CLI_BIN, tryNormalizeOwnerSessionId } from '../shared/guideFormat.js';
 import type {
+  CommentAction,
+  CommentBatchAction,
   CommentSide,
   DiffScope,
   ReviewComment,
@@ -12,6 +13,21 @@ import type {
   ViewedRecord,
   WorkspaceListItem,
 } from '../shared/types.js';
+
+import { HttpError } from './http/security.js';
+
+export interface FrozenCommentDelivery {
+  id: string;
+  frozenSnapshot: string;
+  frozenFileFingerprint?: string;
+}
+
+function nextCommentVersion(comment: ReviewComment): string {
+  const previous = Date.parse(comment.updatedAt);
+  return new Date(
+    Math.max(Date.now(), (Number.isFinite(previous) ? previous : 0) + 1),
+  ).toISOString();
+}
 
 interface WorkspaceStateFile {
   workspacePath: string;
@@ -94,11 +110,16 @@ export class StateStore {
   private enqueueWrite<T>(queueKey: string, task: () => Promise<T>): Promise<T> {
     const prev = this.writeQueues.get(queueKey) ?? Promise.resolve();
     const next = prev.catch(() => undefined).then(task);
-    const tracked = next.finally(() => {
-      if (this.writeQueues.get(queueKey) === tracked) {
-        this.writeQueues.delete(queueKey);
-      }
-    });
+    const tracked = next
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.writeQueues.get(queueKey) === tracked) {
+          this.writeQueues.delete(queueKey);
+        }
+      });
     this.writeQueues.set(queueKey, tracked);
     return next;
   }
@@ -211,25 +232,105 @@ export class StateStore {
     });
   }
 
-  async updateComment(params: {
-    workspacePath: string;
-    commentId: string;
-    body: string;
-  }): Promise<{ comment: ReviewComment | null; comments: ReviewComment[] }> {
+  async updateComment(
+    params: {
+      workspacePath: string;
+      commentId: string;
+      scope?: DiffScope;
+      expectedVersion?: string;
+    } & ({ body: string } | { action: CommentAction; acknowledgedFingerprint?: string }),
+  ): Promise<{ comment: ReviewComment | null; comments: ReviewComment[] }> {
     const canonical = normalizeStateKeyPath(params.workspacePath);
     const filePath = this.workspaceFilePath(canonical);
 
     return this.enqueueWrite(filePath, async () => {
       const state = await this.getWorkspaceState(canonical);
-      const target = state.comments.find((c) => c.id === params.commentId);
-      if (!target) {
-        return { comment: null, comments: state.comments };
+      const target = state.comments.find(
+        (c) => c.id === params.commentId && (!params.scope || c.scope === params.scope),
+      );
+      if (!target) return { comment: null, comments: state.comments };
+      if (params.expectedVersion !== undefined && target.updatedAt !== params.expectedVersion) {
+        throw new HttpError(409, 'Comment changed. Refresh and try again.');
       }
-      target.body = params.body.trim();
-      target.updatedAt = new Date().toISOString();
-      state.updatedAt = target.updatedAt;
+
+      const resolved = target.status === 'resolved';
+      const now = nextCommentVersion(target);
+      if ('body' in params) {
+        if (resolved) throw new HttpError(409, 'Reopen the resolved comment before editing');
+        target.body = params.body.trim();
+      } else if (params.action === 'reopen') {
+        if (!resolved) throw new HttpError(409, 'Comment is already open');
+        target.status = 'open';
+        delete target.resolvedAt;
+        delete target.resolvedReason;
+      } else {
+        if (resolved) throw new HttpError(409, 'Comment is already resolved');
+        switch (params.action) {
+          case 'resolve':
+            target.status = 'resolved';
+            target.resolvedAt = now;
+            target.resolvedReason = 'manual';
+            break;
+          case 'acknowledge-change':
+            if (!params.acknowledgedFingerprint || !target.sentFileFingerprint) {
+              throw new HttpError(409, 'No sent file version to acknowledge');
+            }
+            target.acknowledgedFileFingerprint = params.acknowledgedFingerprint;
+            break;
+          case 'mark-unsent':
+            delete target.sentSnapshot;
+            break;
+        }
+      }
+
+      target.updatedAt = now;
+      state.updatedAt = now;
       await this.atomicWriteJson(filePath, state);
       return { comment: target, comments: state.comments };
+    });
+  }
+
+  async changeCommentsInBatch(params: {
+    workspacePath: string;
+    scope: DiffScope;
+    commentIds: string[];
+    expectedVersions: Record<string, string>;
+    action: CommentBatchAction;
+  }): Promise<ReviewComment[]> {
+    const canonical = normalizeStateKeyPath(params.workspacePath);
+    const filePath = this.workspaceFilePath(canonical);
+
+    return this.enqueueWrite(filePath, async () => {
+      const state = await this.getWorkspaceState(canonical);
+      const ids = new Set(params.commentIds);
+      const selected = state.comments.filter((c) => c.scope === params.scope && ids.has(c.id));
+      const clearing = params.action === 'clear-history';
+      if (
+        !ids.size ||
+        ids.size !== params.commentIds.length ||
+        selected.length !== ids.size ||
+        selected.some(
+          (c) =>
+            c.updatedAt !== params.expectedVersions[c.id] || (c.status === 'resolved') !== clearing,
+        )
+      ) {
+        throw new HttpError(409, 'Selected comments changed. Refresh and try again.');
+      }
+
+      if (clearing) {
+        const removing = new Set(selected);
+        state.comments = state.comments.filter((c) => !removing.has(c));
+      } else {
+        for (const c of selected) {
+          c.updatedAt = nextCommentVersion(c);
+          c.status = 'resolved';
+          c.resolvedAt = c.updatedAt;
+          c.resolvedReason = 'batch';
+        }
+      }
+      state.updatedAt = new Date().toISOString();
+      await this.atomicWriteJson(filePath, state);
+      return state.comments;
     });
   }
 
@@ -242,6 +343,9 @@ export class StateStore {
 
     return this.enqueueWrite(filePath, async () => {
       const state = await this.getWorkspaceState(canonical);
+      if (state.comments.some((c) => c.id === params.commentId && c.status === 'resolved')) {
+        throw new HttpError(409, 'Delete resolved comments through history');
+      }
       const prevLen = state.comments.length;
       state.comments = state.comments.filter((c) => c.id !== params.commentId);
       const deleted = state.comments.length !== prevLen;
@@ -255,7 +359,8 @@ export class StateStore {
 
   async markCommentsSent(params: {
     workspacePath: string;
-    commentIds: string[];
+    scope: DiffScope;
+    frozenComments: FrozenCommentDelivery[];
     sentTo: string;
   }): Promise<ReviewComment[]> {
     const canonical = normalizeStateKeyPath(params.workspacePath);
@@ -263,12 +368,16 @@ export class StateStore {
 
     return this.enqueueWrite(filePath, async () => {
       const state = await this.getWorkspaceState(canonical);
-      const idSet = new Set(params.commentIds);
+      const frozen = new Map(params.frozenComments.map((item) => [item.id, item]));
       const now = new Date().toISOString();
 
       for (const c of state.comments) {
-        if (idSet.has(c.id)) {
-          c.sentSnapshot = computeCommentSnapshot(c);
+        const item = frozen.get(c.id);
+        if (item && c.scope === params.scope) {
+          c.updatedAt = nextCommentVersion(c);
+          c.sentSnapshot = item.frozenSnapshot;
+          c.sentFileFingerprint = item.frozenFileFingerprint;
+          delete c.acknowledgedFileFingerprint;
           c.sentAt = now;
           c.sentTo = params.sentTo;
         }

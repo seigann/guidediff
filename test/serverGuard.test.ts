@@ -1,8 +1,11 @@
+import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
+import { getCurrentFileFingerprint } from '../src/server/gitDiff.js';
 import {
   LOOPBACK_HOST,
   type RunningReviewServer,
@@ -12,7 +15,12 @@ import {
   validateStrictSameOriginHeaders,
 } from '../src/server/index.js';
 import { StateStore } from '../src/server/stateStore.js';
-import type { DeliveryTargetRequest, OrcaTargetsResponse } from '../src/shared/types.js';
+import { computeCommentSnapshot, isCommentUnsent } from '../src/shared/commentFormat.js';
+import type {
+  DeliveryTargetRequest,
+  OrcaTargetsResponse,
+  ReviewComment,
+} from '../src/shared/types.js';
 
 let running: RunningReviewServer | null = null;
 const tempDirs: string[] = [];
@@ -466,7 +474,10 @@ describe('Loopback & Host/Origin CSRF guard', () => {
     tempDirs.push(wsBase);
     const quotedWs = path.join(wsBase, "pair's-workspace");
     await fs.mkdir(quotedWs, { recursive: true });
-    await fs.writeFile(path.join(quotedWs, '.git'), 'gitdir: /tmp/fake\n', 'utf8');
+    await promisify(execFile)('git', ['init', '-b', 'main', quotedWs]);
+    await fs.mkdir(path.join(quotedWs, 'src'));
+    await fs.writeFile(path.join(quotedWs, 'src/a.ts'), 'first\n');
+    await fs.writeFile(path.join(quotedWs, 'src/b.ts'), 'second\n');
 
     const store = new StateStore(stateDir);
     const { comment: c1 } = await store.addComment({
@@ -839,12 +850,143 @@ describe('Loopback & Host/Origin CSRF guard', () => {
     }
   });
 
+  it('checks exact scopes, versions and source states on comment actions and history batches', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guidediff-history-'));
+    tempDirs.push(root);
+    const ws = path.join(root, 'review');
+    const stateDir = path.join(root, 'state');
+    await promisify(execFile)('git', ['init', '-b', 'main', ws]);
+    await fs.writeFile(path.join(ws, 'app.ts'), 'first\n');
+    const member = { id: 'review', displayName: 'review', checkoutPath: ws, relativePath: '' };
+    const initial = await getCurrentFileFingerprint({
+      member,
+      scope: 'branch',
+      filePath: 'app.ts',
+    });
+    const store = new StateStore(stateDir);
+    const commentInput = {
+      workspacePath: ws,
+      scope: 'branch' as const,
+      repoId: 'review',
+      repoName: 'review',
+      filePath: 'app.ts',
+      prefixedPath: 'app.ts',
+      side: 'new' as const,
+      startLine: 0,
+      endLine: 0,
+      body: 'Look at this file',
+    };
+    const { comment: first } = await store.addComment(commentInput);
+    const { comment: second } = await store.addComment({ ...commentInput, body: 'Still open' });
+    const { comment: other } = await store.addComment({ ...commentInput, scope: 'uncommitted' });
+    const frozen = await store.markCommentsSent({
+      workspacePath: ws,
+      scope: 'branch',
+      sentTo: 'Mock',
+      frozenComments: [
+        {
+          id: first.id,
+          frozenSnapshot: computeCommentSnapshot(first),
+          frozenFileFingerprint: initial!,
+        },
+      ],
+    });
+    const sent = frozen.find((comment) => comment.id === first.id)!;
+    await fs.writeFile(path.join(ws, 'app.ts'), 'changed\n');
+    const changed = await getCurrentFileFingerprint({
+      member,
+      scope: 'branch',
+      filePath: 'app.ts',
+    });
+
+    running = await startReviewServer({ port: 0, stateDir });
+    const host = LOOPBACK_HOST + ':' + running.port;
+    const request = (route: string, data?: object, method = 'POST') =>
+      rawHttpRequest({
+        port: running!.port,
+        method,
+        path: route,
+        headers: { Host: host, Origin: 'http://' + host, 'Content-Type': 'application/json' },
+        body: data ? JSON.stringify({ ws, scope: 'branch', ...data }) : undefined,
+      });
+    const action = (comment: ReviewComment, next: string, extra = {}) =>
+      request(
+        '/api/comments/' + comment.id,
+        { action: next, expectedVersion: comment.updatedAt, ...extra },
+        'PATCH',
+      );
+    const batch = (name: string, comments: ReviewComment[]) =>
+      request('/api/comments/' + name, {
+        commentIds: comments.map((c) => c.id),
+        expectedVersions: Object.fromEntries(comments.map((c) => [c.id, c.updatedAt])),
+      });
+    const read = async () => (await store.getWorkspaceState(ws)).comments;
+    const branch = await request(
+      '/api/review?ws=' + encodeURIComponent(ws) + '&scope=branch',
+      undefined,
+      'GET',
+    );
+    expect((JSON.parse(branch.body).comments as ReviewComment[]).map((c) => c.id)).toEqual([
+      first.id,
+      second.id,
+    ]);
+
+    expect(
+      (await action(sent, 'acknowledge-change', { expectedFileFingerprint: initial })).status,
+    ).toBe(409);
+    const ack = await action(sent, 'acknowledge-change', { expectedFileFingerprint: changed });
+    expect(ack.status).toBe(200);
+    const acknowledged = JSON.parse(ack.body).comment as ReviewComment;
+    expect(acknowledged.acknowledgedFileFingerprint).toBe(changed);
+    expect(acknowledged.sentFileFingerprint).toBe(initial);
+    expect((await batch('resolve-batch', [sent])).status).toBe(409);
+    expect((await batch('resolve-batch', [acknowledged, other])).status).toBe(409);
+    expect((await batch('resolve-batch', [])).status).toBe(400);
+    expect((await batch('clear-history', [acknowledged])).status).toBe(409);
+
+    const archived = await batch('resolve-batch', [acknowledged]);
+    expect(archived.status).toBe(200);
+    const history = (await read()).find((c) => c.id === first.id)!;
+    expect(history).toMatchObject({ status: 'resolved', resolvedReason: 'batch' });
+    expect((await batch('clear-history', [history, second])).status).toBe(409);
+    const reopenedResult = await action(history, 'reopen');
+    expect(reopenedResult.status).toBe(200);
+    const reopened = JSON.parse(reopenedResult.body).comment as ReviewComment;
+    expect(reopened).toMatchObject({
+      status: 'open',
+      sentFileFingerprint: initial,
+      acknowledgedFileFingerprint: changed,
+    });
+    expect((await batch('clear-history', [history])).status).toBe(409);
+
+    const unsentResult = await action(reopened, 'mark-unsent');
+    expect(unsentResult.status).toBe(200);
+    const unsent = JSON.parse(unsentResult.body).comment as ReviewComment;
+    expect(isCommentUnsent(unsent)).toBe(true);
+    expect(unsent.sentFileFingerprint).toBe(initial);
+    const manuallyResolved = JSON.parse((await action(unsent, 'resolve')).body)
+      .comment as ReviewComment;
+    expect(manuallyResolved).toMatchObject({ status: 'resolved', resolvedReason: 'manual' });
+    expect((await batch('clear-history', [manuallyResolved])).status).toBe(200);
+    expect((await read()).map((c) => c.id)).toEqual([second.id, other.id]);
+  });
+
   it('rejects concurrent POST /api/deliver requests for the same workspace with HTTP 409 and releases lock after completion', async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ord-srv-deliver-lock-'));
     tempDirs.push(stateDir);
     const wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ord-ws-deliver-lock-'));
     tempDirs.push(wsDir);
-    await fs.writeFile(path.join(wsDir, '.git'), 'gitdir: /tmp/fake\n', 'utf8');
+    await promisify(execFile)('git', ['init', '-b', 'main', wsDir]);
+    await fs.mkdir(path.join(wsDir, 'src'));
+    await fs.writeFile(path.join(wsDir, 'src/app.ts'), 'delivered file version\n');
+    const store = new StateStore(stateDir);
+    const repoId = path.basename(wsDir);
+    const member = { id: repoId, displayName: repoId, checkoutPath: wsDir, relativePath: '' };
+    const fingerprint = await getCurrentFileFingerprint({
+      member,
+      scope: 'branch',
+      filePath: 'src/app.ts',
+    });
 
     const mockTargets: OrcaTargetsResponse = {
       orcaAvailable: true,
@@ -867,12 +1009,14 @@ describe('Loopback & Host/Origin CSRF guard', () => {
       firstDeliveryStarted = resolve;
     });
     let deliverCalls = 0;
+    let deliveredMessage = '';
 
     running = await startReviewServer({
       port: 0,
       stateDir,
       listOrcaTargetsFn: async () => mockTargets,
-      deliverToOrcaTargetFn: async () => {
+      deliverToOrcaTargetFn: async ({ message }) => {
+        deliveredMessage = message;
         deliverCalls += 1;
         if (deliverCalls === 1) {
           firstDeliveryStarted();
@@ -901,7 +1045,7 @@ describe('Loopback & Host/Origin CSRF guard', () => {
       body: JSON.stringify({
         ws: wsDir,
         scope: 'branch',
-        repoId: 'demo',
+        repoId,
         filePath: 'src/app.ts',
         side: 'new',
         startLine: 1,
@@ -910,13 +1054,45 @@ describe('Loopback & Host/Origin CSRF guard', () => {
       }),
     });
     expect(c1.status).toBe(201);
-    const c1Id = JSON.parse(c1.body).comment.id as string;
+    const original = JSON.parse(c1.body).comment as ReviewComment;
+    const c1Id = original.id;
+    const { comment: resolved } = await store.addComment({
+      ...original,
+      body: 'Never send resolved',
+    });
+    await store.updateComment({
+      workspacePath: wsDir,
+      scope: 'branch',
+      commentId: resolved.id,
+      action: 'resolve',
+      expectedVersion: resolved.updatedAt,
+    });
+    const { comment: otherScope } = await store.addComment({
+      ...original,
+      scope: 'uncommitted',
+      body: 'Never send across scopes',
+    });
+    const stale = await rawHttpRequest({
+      port: running.port,
+      method: 'POST',
+      path: '/api/deliver',
+      headers: postHeaders,
+      body: JSON.stringify({
+        ws: wsDir,
+        scope: 'branch',
+        commentIds: [c1Id],
+        target: { type: 'session', orcaSessionId: 'sess-lock-1' },
+        expectedFileFingerprints: { [c1Id]: 'stale' },
+      }),
+    });
+    expect(stale.status).toBe(409);
+    expect(deliverCalls).toBe(0);
 
     const deliverPayload = JSON.stringify({
       ws: wsDir,
       scope: 'branch',
       target: { type: 'session', orcaSessionId: 'orca_session_id:sess-lock-1' },
-      commentIds: [c1Id],
+      commentIds: [c1Id, resolved.id, otherScope.id],
     });
 
     // Start first delivery (blocks on deferred promise)
@@ -928,24 +1104,52 @@ describe('Loopback & Host/Origin CSRF guard', () => {
       body: deliverPayload,
     });
 
-    await firstStartedPromise;
+    try {
+      await firstStartedPromise;
+      const changed = await rawHttpRequest({
+        port: running.port,
+        method: 'PATCH',
+        path: '/api/comments/' + c1Id,
+        headers: postHeaders,
+        body: JSON.stringify({
+          ws: wsDir,
+          scope: 'branch',
+          expectedVersion: original.updatedAt,
+          body: 'Edited during delivery',
+        }),
+      });
+      expect(changed.status).toBe(200);
+      await fs.writeFile(path.join(wsDir, 'src/app.ts'), 'edited file version\n');
 
-    // Concurrent second delivery for the same workspace must be rejected with 409 Conflict
-    const secondRes = await rawHttpRequest({
-      port: running.port,
-      method: 'POST',
-      path: '/api/deliver',
-      headers: postHeaders,
-      body: deliverPayload,
-    });
-    expect(secondRes.status).toBe(409);
-    expect(deliverCalls).toBe(1);
+      // Concurrent second delivery for the same workspace must be rejected with 409 Conflict
+      const secondRes = await rawHttpRequest({
+        port: running.port,
+        method: 'POST',
+        path: '/api/deliver',
+        headers: postHeaders,
+        body: deliverPayload,
+      });
+      expect(secondRes.status).toBe(409);
+      expect(deliverCalls).toBe(1);
 
-    // Finish first delivery
-    releaseFirstDelivery();
+      // Finish first delivery
+    } finally {
+      releaseFirstDelivery?.();
+    }
     const firstRes = await firstReq;
     expect(firstRes.status).toBe(200);
     expect(deliverCalls).toBe(1);
+    expect(deliveredMessage).toContain('First comment');
+    expect(deliveredMessage).not.toContain('Never send');
+    expect(deliveredMessage).not.toContain('Edited during delivery');
+    const saved = JSON.parse(firstRes.body).comments as ReviewComment[];
+    const sent = saved.find((comment) => comment.id === c1Id)!;
+    expect(sent.sentSnapshot).toBe(computeCommentSnapshot(original));
+    expect(sent.sentFileFingerprint).toBe(fingerprint);
+    expect(sent.body).toBe('Edited during delivery');
+    expect(isCommentUnsent(sent)).toBe(true);
+    expect(saved.find((comment) => comment.id === resolved.id)?.sentSnapshot).toBeUndefined();
+    expect(saved.find((comment) => comment.id === otherScope.id)?.sentSnapshot).toBeUndefined();
 
     // Lock must be released: a new comment can now be delivered
     const c2 = await rawHttpRequest({
@@ -956,7 +1160,7 @@ describe('Loopback & Host/Origin CSRF guard', () => {
       body: JSON.stringify({
         ws: wsDir,
         scope: 'branch',
-        repoId: 'demo',
+        repoId,
         filePath: 'src/app.ts',
         side: 'new',
         startLine: 2,

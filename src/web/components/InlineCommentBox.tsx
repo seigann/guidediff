@@ -1,6 +1,6 @@
-import { Code2 } from 'lucide-react';
+import { Check, Code2 } from 'lucide-react';
 import type React from 'react';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isCommentUnsent, isFileLevelComment } from '../../shared/commentFormat.js';
 import type { CommentSide, ReviewComment } from '../../shared/types.js';
@@ -10,7 +10,9 @@ import {
   getCommentTagMeta,
   parseCommentTag,
 } from '../commentTags.js';
+import { CommentLifecycleContext } from '../hooks/useCommentLifecycle.js';
 import { draftRangeKey, useDiffDraftStore } from '../store/diffDraftStore.js';
+import { CommentReviewActions } from './CommentReviewActions.js';
 import { renderInlineProse } from './SafeGuideProse.js';
 
 export interface HoveredCommentRange {
@@ -23,6 +25,7 @@ interface CommentThreadProps {
   comments: ReviewComment[];
   fileName?: string;
   draftKey: string;
+  showSnippet?: boolean;
   onEdit: (commentId: string, body: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
   onCopy?: (text: string) => void;
@@ -33,12 +36,15 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
   comments,
   fileName,
   draftKey,
+  showSnippet = false,
   onEdit,
   onDelete,
   onCopy,
   onHoverRange,
 }) => {
   const { t } = useTranslation();
+  const lifecycle = useContext(CommentLifecycleContext);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const edits = useDiffDraftStore((state) => state.files[draftKey]?.forms);
   const setForm = useDiffDraftStore((state) => state.setForm);
   const [saving, setSaving] = useState(false);
@@ -59,6 +65,8 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
       if (useDiffDraftStore.getState().files[draftKey]?.forms?.[rangeKey] === draft) {
         setForm(draftKey, rangeKey, null);
       }
+    } catch {
+      // The store reports the conflict and keeps the unsaved editor open.
     } finally {
       setSaving(false);
     }
@@ -67,6 +75,11 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
   return (
     <div className="vs-inline-thread-stack">
       {comments.map((c) => {
+        const phase = lifecycle.get(c.id)?.phase;
+        if (phase === 'history' || c.status === 'resolved') return null;
+        const needsReview = phase === 'sent-needs-review';
+        const toggleExpanded = () =>
+          setExpanded((current) => ({ ...current, [c.id]: !current[c.id] }));
         const unsent = isCommentUnsent(c);
         const fileScoped = isFileLevelComment(c);
         const lineLabel = fileScoped
@@ -149,6 +162,23 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
           );
         }
 
+        if (needsReview && !expanded[c.id]) {
+          return (
+            <div
+              key={c.id}
+              className="vs-comment-review-bar"
+              data-testid={'comment-review-' + c.id}
+            >
+              <Check size={12} aria-hidden="true" />
+              <span title={t('comments.codeUpdated')}>{t('comments.codeUpdated')}</span>
+              <button type="button" className="vs-cmt-op-btn" onClick={toggleExpanded}>
+                {t('comments.expandReview')}
+              </button>
+              <CommentReviewActions comment={c} expanded={false} />
+            </div>
+          );
+        }
+
         return (
           <div
             key={c.id}
@@ -197,8 +227,19 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               </div>
 
               <div className="vs-cmt-body">{renderInlineProse(parsed.text)}</div>
+              {showSnippet && c.codeSnippet && (
+                <pre className="vs-comment-context">{c.codeSnippet}</pre>
+              )}
 
               <div className="vs-cmt-foot">
+                {needsReview && (
+                  <>
+                    <button type="button" className="vs-cmt-op-btn" onClick={toggleExpanded}>
+                      {t('comments.collapseReview')}
+                    </button>
+                    <CommentReviewActions comment={c} expanded />
+                  </>
+                )}
                 <button type="button" className="vs-cmt-op-btn" onClick={() => startEdit(c)}>
                   {t('comments.edit')}
                 </button>

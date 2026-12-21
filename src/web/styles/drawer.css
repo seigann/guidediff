@@ -708,3 +708,34 @@
     padding: 0 8px;
   }
 }
+
+.vs-comment-list-tabs {
+  display: flex;
+  gap: 5px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--vs-border);
+}
+
+.vs-comment-list-tabs [aria-pressed="true"] {
+  color: var(--vs-fg-bright);
+  background: var(--vs-hover);
+}
+
+.vs-comment-batch-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.vs-comment-batch-actions:empty {
+  display: none;
+}
+
+.vs-comment-history-clear {
+  align-self: flex-end;
+}
+
+.vs-comment-needs-review {
+  display: grid;
+  gap: 6px;
+}
