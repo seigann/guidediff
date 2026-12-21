@@ -6,11 +6,11 @@ import { isCommentUnsent, isFileLevelComment } from '../../shared/commentFormat.
 import type { CommentSide, ReviewComment } from '../../shared/types.js';
 import {
   COMMENT_TAGS,
-  type CommentIntentTag,
   encodeCommentTag,
   getCommentTagMeta,
   parseCommentTag,
 } from '../commentTags.js';
+import { draftRangeKey, useDiffDraftStore } from '../store/diffDraftStore.js';
 import { renderInlineProse } from './SafeGuideProse.js';
 
 export interface HoveredCommentRange {
@@ -22,6 +22,7 @@ export interface HoveredCommentRange {
 interface CommentThreadProps {
   comments: ReviewComment[];
   fileName?: string;
+  draftKey: string;
   onEdit: (commentId: string, body: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
   onCopy?: (text: string) => void;
@@ -31,31 +32,33 @@ interface CommentThreadProps {
 export const CommentThread: React.FC<CommentThreadProps> = ({
   comments,
   fileName,
+  draftKey,
   onEdit,
   onDelete,
   onCopy,
   onHoverRange,
 }) => {
   const { t } = useTranslation();
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTag, setEditTag] = useState<CommentIntentTag>('');
-  const [editBody, setEditBody] = useState('');
+  const edits = useDiffDraftStore((state) => state.files[draftKey]?.forms);
+  const setForm = useDiffDraftStore((state) => state.setForm);
   const [saving, setSaving] = useState(false);
 
-  const startEdit = (c: ReviewComment) => {
-    const parsed = parseCommentTag(c.body);
-    setEditingId(c.id);
-    setEditTag(parsed.tag);
-    setEditBody(parsed.text);
+  const startEdit = (comment: ReviewComment) => {
+    const parsed = parseCommentTag(comment.body);
+    setForm(draftKey, draftRangeKey(comment, comment.id), { tag: parsed.tag, body: parsed.text });
   };
 
-  const submitEdit = async (id: string) => {
-    const encoded = encodeCommentTag(editTag, editBody);
+  const submitEdit = async (id: string, rangeKey: string) => {
+    const draft = edits?.[rangeKey];
+    if (!draft || saving) return;
+    const encoded = encodeCommentTag(draft.tag, draft.body);
     if (!encoded) return;
     setSaving(true);
     try {
       await onEdit(id, encoded);
-      setEditingId(null);
+      if (useDiffDraftStore.getState().files[draftKey]?.forms?.[rangeKey] === draft) {
+        setForm(draftKey, rangeKey, null);
+      }
     } finally {
       setSaving(false);
     }
@@ -72,11 +75,13 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
             ? `L${c.startLine}`
             : `L${c.startLine}–L${c.endLine}`;
         const sideLabel = !fileScoped && c.side === 'old' ? t('comments.oldSideSuffix') : '';
-        const isEditing = editingId === c.id;
+        const key = draftRangeKey(c, c.id);
+        const edit = edits?.[key];
+        const cancel = () => setForm(draftKey, key, null);
         const parsed = parseCommentTag(c.body);
         const tagMeta = getCommentTagMeta(parsed.tag);
 
-        if (isEditing) {
+        if (edit) {
           const editLoc = fileName
             ? `${fileName} · ${lineLabel}${sideLabel}`
             : `${lineLabel}${sideLabel}`;
@@ -94,8 +99,13 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
                     <button
                       key={tagOpt.key}
                       type="button"
-                      className={`vs-tag-chip ${editTag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
-                      onClick={() => setEditTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))}
+                      className={`vs-tag-chip ${edit.tag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
+                      onClick={() =>
+                        setForm(draftKey, key, {
+                          ...edit,
+                          tag: edit.tag === tagOpt.key ? '' : tagOpt.key,
+                        })
+                      }
                     >
                       {t(tagOpt.labelKey)}
                     </button>
@@ -104,16 +114,16 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               </div>
 
               <textarea
-                value={editBody}
-                onChange={(e) => setEditBody(e.target.value)}
+                value={edit.body}
+                onChange={(e) => setForm(draftKey, key, { ...edit, body: e.target.value })}
                 placeholder={t('comments.editPlaceholder')}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault();
-                    void submitEdit(c.id);
+                    void submitEdit(c.id, key);
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
-                    setEditingId(null);
+                    cancel();
                   }
                 }}
                 autoFocus
@@ -122,14 +132,14 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
               <div className="vs-composer-foot">
                 <span>{t('comments.backtickHint')}</span>
                 <div className="vs-composer-btns">
-                  <button type="button" className="vs-btn-ghost" onClick={() => setEditingId(null)}>
+                  <button type="button" className="vs-btn-ghost" onClick={cancel}>
                     {t('comments.cancel')}
                   </button>
                   <button
                     type="button"
                     className="vs-btn-primary"
-                    disabled={saving || !editBody.trim()}
-                    onClick={() => void submitEdit(c.id)}
+                    disabled={saving || !edit.body.trim()}
+                    onClick={() => void submitEdit(c.id, key)}
                   >
                     {saving ? t('comments.saving') : t('comments.updateComment')}
                   </button>
@@ -215,6 +225,7 @@ export const CommentThread: React.FC<CommentThreadProps> = ({
 
 interface CommentComposerProps {
   fileName?: string;
+  draftKey: string;
   side: CommentSide;
   startLine: number;
   endLine: number;
@@ -226,6 +237,7 @@ interface CommentComposerProps {
 
 export const CommentComposer: React.FC<CommentComposerProps> = ({
   fileName,
+  draftKey,
   side,
   startLine,
   endLine,
@@ -235,8 +247,11 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
   onSubmit,
 }) => {
   const { t } = useTranslation();
-  const [tag, setTag] = useState<CommentIntentTag>('');
-  const [body, setBody] = useState('');
+  const rangeKey = draftRangeKey({ side, startLine, endLine });
+  const draft = useDiffDraftStore((state) => state.files[draftKey]?.forms?.[rangeKey]);
+  const setForm = useDiffDraftStore((state) => state.setForm);
+  const tag = draft?.tag ?? '';
+  const body = draft?.body ?? '';
   const [submitting, setSubmitting] = useState(false);
 
   const rangeText = isFileLevel
@@ -248,12 +263,11 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
 
   const handleSave = async () => {
     const encoded = encodeCommentTag(tag, body);
-    if (!encoded || submitting) return;
+    if (!draft || !encoded || submitting) return;
     setSubmitting(true);
     try {
       await onSubmit(encoded);
-      setBody('');
-      setTag('');
+      useDiffDraftStore.getState().finishNew(draftKey, rangeKey, draft);
     } finally {
       setSubmitting(false);
     }
@@ -262,7 +276,7 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
   const insertSuggestion = () => {
     const snippet = suggestedCode?.trim() || '';
     const block = `\n\`\`\`suggestion\n${snippet}\n\`\`\`\n`;
-    setBody((prev) => (prev ? `${prev}${block}` : block.trimStart()));
+    setForm(draftKey, rangeKey, { tag, body: body ? body + block : block.trimStart() });
   };
 
   return (
@@ -279,7 +293,9 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
               key={tagOpt.key}
               type="button"
               className={`vs-tag-chip ${tag === tagOpt.key ? `active ${tagOpt.cls}` : ''}`}
-              onClick={() => setTag((prev) => (prev === tagOpt.key ? '' : tagOpt.key))}
+              onClick={() =>
+                setForm(draftKey, rangeKey, { body, tag: tag === tagOpt.key ? '' : tagOpt.key })
+              }
               data-testid={`composer-tag-${tagOpt.key}`}
             >
               {t(tagOpt.labelKey)}
@@ -291,7 +307,7 @@ export const CommentComposer: React.FC<CommentComposerProps> = ({
       <textarea
         placeholder={t('comments.composerPlaceholder')}
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => setForm(draftKey, rangeKey, { tag, body: e.target.value })}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault();

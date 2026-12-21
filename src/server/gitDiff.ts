@@ -1,13 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
-import crypto from 'node:crypto';
 import { promises as fs, constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import {
-  buildUntrackedFilePatch,
-  categorizeFilePath,
-  parseUnifiedDiff,
-} from '../shared/diffParser.js';
+import { buildUntrackedFilePatch, categorizeFilePath } from '../shared/diffParser.js';
 import type {
   CommentSide,
   DiffFileSummary,
@@ -18,9 +13,12 @@ import type {
   FileDiffResponse,
   RepoDiffSummary,
   RepoMember,
+  StoredReviewGuide,
   ViewedRecord,
   ViewedStatus,
 } from '../shared/types.js';
+import { computeCanonicalFileFingerprint, type PatchLimit } from './canonicalDiff.js';
+import { diffConcurrency } from './diffConcurrency.js';
 import { makeViewedKey } from './stateStore.js';
 
 const execFileAsync = promisify(execFile);
@@ -36,16 +34,35 @@ const BASE_REF_CANDIDATES = [
 
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const LARGE_DIFF_LINE_THRESHOLD = 1000;
+const MAX_EAGER_GUIDE_CHAPTERS = 3;
+const SOURCE_EXTENSION =
+  /\.(?:[cm]?[jt]sx?|vue|svelte|astro|css|scss|sass|less|html|py|rb|go|rs|swift|kt|java|scala|cs|c|cc|cpp|h|hpp|m|mm|php|sh|bash|zsh|ps1|lua|r|sql)$/i;
 const MAX_UNTRACKED_EAGER_BYTES = 256 * 1024;
 const MAX_FILE_CONTENT_BYTES = 2 * 1024 * 1024;
 const MAX_FILE_CONTENT_LINES = 20000;
 
+export const MAX_EAGER_FILES = 40;
+export const MAX_EAGER_TOTAL_LINES = 6000;
+export const MAX_EAGER_TOTAL_BYTES = 1_500_000;
+const MAX_DETAIL_PATCH = { bytes: 2 * 1024 * 1024, lines: 20_000 };
+
+const gitEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
+const gitArgs = (repoPath: string, args: string[]) => [
+  '--no-optional-locks',
+  '--literal-pathspecs',
+  '-C',
+  repoPath,
+  ...args,
+];
+
 async function runGit(repoPath: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', ['--no-optional-locks', '-C', repoPath, ...args], {
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+  return diffConcurrency.run(async () => {
+    const { stdout } = await execFileAsync('git', gitArgs(repoPath, args), {
+      maxBuffer: 64 * 1024 * 1024,
+      env: gitEnv,
+    });
+    return stdout;
   });
-  return stdout;
 }
 
 async function tryRunGit(repoPath: string, args: string[]): Promise<string | null> {
@@ -56,32 +73,46 @@ async function tryRunGit(repoPath: string, args: string[]): Promise<string | nul
   }
 }
 
-function sha256Hex(content: string | Buffer): string {
-  return crypto.createHash('sha256').update(content).digest('hex');
-}
-
-function hashGitCommandStdout(repoPath: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('git', ['--no-optional-locks', '-C', repoPath, ...args], {
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+async function streamGitPatch(
+  repoPath: string,
+  args: string[],
+  identity: readonly unknown[],
+  binary: boolean,
+  limit?: PatchLimit,
+  signal?: AbortSignal,
+) {
+  return diffConcurrency.run(async () => {
+    signal?.throwIfAborted();
+    const child = spawn('git', gitArgs(repoPath, args), {
+      env: gitEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
     });
-    const hash = crypto.createHash('sha256');
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      hash.update(chunk);
-    });
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      if (stderr.length < 4096) stderr += chunk.toString('utf8').slice(0, 4096 - stderr.length);
     });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve(hash.digest('hex'));
-      } else {
-        reject(new Error(stderr || `git exited with code ${code}`));
-      }
+    let spawnError: Error | undefined;
+    const closed = new Promise<number | null>((resolve) => {
+      child.on('error', (err) => {
+        spawnError = err;
+      });
+      child.on('close', resolve);
     });
+    try {
+      const result = await computeCanonicalFileFingerprint(child.stdout, identity, {
+        binary,
+        patch: true,
+        limit,
+      });
+      const code = await closed;
+      if (spawnError) throw spawnError;
+      if (code !== 0) throw new Error(stderr || `git exited with code ${code}`);
+      return result;
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+    }
   });
 }
 
@@ -338,83 +369,61 @@ function assertSafeRepoPath(repoPath: string, relPath: string): string {
   return resolvedTarget;
 }
 
-type SafeDiskEntry =
-  | { kind: 'missing' }
-  | { kind: 'skip' }
+type SafeDiskLocation =
+  | { kind: 'missing' | 'skip' }
   | { kind: 'symlink'; target: string; buf: Buffer; size: number }
-  | { kind: 'file'; buf: Buffer; size: number; truncated: boolean };
+  | { kind: 'file'; realTarget: string; size: number };
 
 function isWithinRealRoot(realRoot: string, candidate: string): boolean {
   return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
 }
 
-/**
- * Safely inspect and read a working-tree entry strictly inside `repoPath`.
- * - Never follows symlinks to read target file contents (returns the link target string via
- *   `fs.readlink`, matching Git's symlink blob model without opening external files).
- * - Verifies `realpath` containment for both parent directory and regular files so symlinked
- *   intermediate directories cannot escape the repository boundary.
- */
-async function readSafeRepoDiskEntry(
-  repoPath: string,
-  relPath: string,
-  options?: { maxBytes?: number },
-): Promise<SafeDiskEntry> {
+/** Inspect the path before opening any file. For a symlink, use its Git blob value. */
+async function inspectRepoDiskEntry(repoPath: string, relPath: string): Promise<SafeDiskLocation> {
   const fullPath = assertSafeRepoPath(repoPath, relPath);
   const realRepo = await fs.realpath(repoPath);
-
-  let realParent: string;
-  try {
-    realParent = await fs.realpath(path.dirname(fullPath));
-  } catch {
-    return { kind: 'missing' };
-  }
+  const realParent = await fs.realpath(path.dirname(fullPath)).catch(() => null);
+  if (!realParent) return { kind: 'missing' };
   if (!isWithinRealRoot(realRepo, realParent)) {
     throw new Error(`Invalid path outside repository: ${relPath}`);
   }
-
-  let lstat: Awaited<ReturnType<typeof fs.lstat>>;
-  try {
-    lstat = await fs.lstat(fullPath);
-  } catch {
-    return { kind: 'missing' };
-  }
-
+  const lstat = await fs.lstat(fullPath).catch(() => null);
+  if (!lstat) return { kind: 'missing' };
   if (lstat.isSymbolicLink()) {
     const target = await fs.readlink(fullPath);
     const buf = Buffer.from(target, 'utf8');
     return { kind: 'symlink', target, buf, size: buf.length };
   }
-
-  if (!lstat.isFile()) {
-    return { kind: 'skip' };
-  }
+  if (!lstat.isFile()) return { kind: 'skip' };
 
   const realTarget = await fs.realpath(fullPath);
   if (!isWithinRealRoot(realRepo, realTarget)) {
     throw new Error(`Invalid path outside repository: ${relPath}`);
   }
+  return { kind: 'file', realTarget, size: lstat.size };
+}
 
-  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
-  const fd = await fs.open(realTarget, openFlags);
+function openRepoFile(realTarget: string) {
+  return fs.open(
+    realTarget,
+    fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+  );
+}
+
+async function readSafeRepoDiskEntry(repoPath: string, relPath: string, maxBytes: number) {
+  const entry = await inspectRepoDiskEntry(repoPath, relPath);
+  if (entry.kind !== 'file') return entry;
+  const fd = await openRepoFile(entry.realTarget);
   try {
-    const fdStat = await fd.stat();
-    if (!fdStat.isFile()) {
-      return { kind: 'skip' };
-    }
-    const maxBytes = options?.maxBytes;
-    if (maxBytes !== undefined && fdStat.size > maxBytes) {
-      const buf = Buffer.alloc(maxBytes);
-      const { bytesRead } = await fd.read(buf, 0, maxBytes, 0);
-      return {
-        kind: 'file',
-        buf: buf.subarray(0, bytesRead),
-        size: fdStat.size,
-        truncated: true,
-      };
-    }
-    const buf = await fd.readFile();
-    return { kind: 'file', buf, size: fdStat.size, truncated: false };
+    const stat = await fd.stat();
+    if (!stat.isFile()) return { kind: 'skip' as const };
+    const buf = Buffer.alloc(Math.min(stat.size, maxBytes));
+    const { bytesRead } = await fd.read(buf, 0, buf.length, 0);
+    return {
+      kind: 'file' as const,
+      buf: buf.subarray(0, bytesRead),
+      truncated: stat.size > maxBytes,
+    };
   } finally {
     await fd.close();
   }
@@ -465,7 +474,7 @@ async function getDiffTargetForScope(
   const headOut = await tryRunGit(repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   const headSha = headOut?.trim() || null;
   return {
-    diffTarget: headSha ? 'HEAD' : EMPTY_TREE_SHA,
+    diffTarget: headSha ?? EMPTY_TREE_SHA,
     baseRef: 'HEAD',
     mergeBase: headSha,
     mergedIntoBase: false,
@@ -482,332 +491,354 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+type UntrackedEntry = Extract<SafeDiskLocation, { kind: 'file' | 'symlink' }>;
+type LazyReason = NonNullable<DiffFileSummary['lazyReason']>;
+
+interface FileMeta {
+  path: string;
+  tracked?: GitFileStat;
+  untracked?: UntrackedEntry;
+}
+
+function diffArgs(target: string, ...args: string[]) {
+  return [
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '-M',
+    ...args,
+    target,
+  ];
+}
+
+async function trackedStats(repoPath: string, target: string, paths: string[] = []) {
+  const [names, stats] = await Promise.all([
+    runGit(repoPath, [...diffArgs(target, '--name-status', '-z'), '--', ...paths]),
+    runGit(repoPath, [...diffArgs(target, '--numstat', '-z'), '--', ...paths]),
+  ]);
+  return parseNumstatZ(stats, parseNameStatusZ(names));
+}
+
+function pathMessage(filePath: string, err: unknown) {
+  return `Failed to scan "${filePath}": ${err instanceof Error ? err.message : String(err)}`;
+}
+
+async function scanRepo(member: RepoMember, scope: DiffScope) {
+  const repoPath = member.checkoutPath;
+  const repo: RepoDiffSummary = {
+    id: member.id,
+    displayName: member.displayName,
+    checkoutPath: repoPath,
+    relativePath: member.relativePath,
+    currentBranch: member.branch || 'unknown',
+    baseRef: null,
+    mergeBase: null,
+    committedCount: 0,
+    uncommittedCount: 0,
+    totalChangedFiles: 0,
+    additions: 0,
+    deletions: 0,
+    files: [],
+  };
+
+  try {
+    if (!(await pathExists(path.join(repoPath, '.git')))) {
+      throw new Error(`Not a Git repository: ${repoPath}`);
+    }
+    const [branchOut, porcelain, untracked] = await Promise.all([
+      tryRunGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']),
+      runGit(repoPath, ['status', '--porcelain=v1', '-z']),
+      runGit(repoPath, ['ls-files', '--others', '--exclude-standard', '-z', '--']),
+    ]);
+    const currentBranch = (branchOut || member.branch || 'HEAD').trim();
+    const entries = porcelain.split('\0').filter(Boolean);
+    let uncommittedCount = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      uncommittedCount += 1;
+      if (/[RC]/.test(entries[i].slice(0, 2))) i += 1;
+    }
+
+    const { diffTarget, ...refs } = await getDiffTargetForScope(repoPath, scope, currentBranch);
+    Object.assign(repo, refs, { currentBranch, uncommittedCount });
+    const files = new Map<string, FileMeta>();
+    for (const stat of await trackedStats(repoPath, diffTarget)) {
+      files.set(stat.path, { path: stat.path, tracked: stat });
+    }
+
+    await Promise.all(
+      untracked
+        .split('\0')
+        .filter(Boolean)
+        .map(async (filePath) => {
+          try {
+            const entry = await diffConcurrency.run(() => inspectRepoDiskEntry(repoPath, filePath));
+            if (entry.kind === 'file' || entry.kind === 'symlink') {
+              files.set(filePath, {
+                path: filePath,
+                tracked: files.get(filePath)?.tracked,
+                untracked: entry,
+              });
+            }
+          } catch (err) {
+            repo.scanErrors ??= [];
+            repo.scanErrors.push(pathMessage(filePath, err));
+          }
+        }),
+    );
+    return { repo, diffTarget, files: [...files.values()] };
+  } catch (err) {
+    repo.error = err instanceof Error ? err.message : 'Failed to inspect repository';
+    return { repo, diffTarget: '', files: [] };
+  }
+}
+
+async function readUntracked(
+  entry: UntrackedEntry,
+  identity: readonly unknown[],
+  limit?: PatchLimit,
+  signal?: AbortSignal,
+) {
+  return diffConcurrency.run(async () => {
+    signal?.throwIfAborted();
+    if (entry.kind === 'symlink') {
+      const result = await computeCanonicalFileFingerprint(
+        (async function* () {
+          yield entry.buf;
+        })(),
+        [...identity, 'symlink'],
+        {
+          binary: false,
+          patch: false,
+          limit,
+        },
+      );
+      return { ...result, binary: false };
+    }
+    const fd = await openRepoFile(entry.realTarget);
+    try {
+      if (!(await fd.stat()).isFile()) throw new Error('File type changed while scanning');
+      const probe = Buffer.alloc(8192);
+      const { bytesRead } = await fd.read(probe, 0, probe.length, 0);
+      const binary = isBinaryBuffer(probe.subarray(0, bytesRead));
+      const stream = fd.createReadStream({ autoClose: false, start: 0, signal });
+      const result = await computeCanonicalFileFingerprint(stream, [...identity, binary], {
+        binary,
+        patch: false,
+        limit: binary ? undefined : limit,
+      });
+      return { ...result, binary };
+    } finally {
+      await fd.close();
+    }
+  });
+}
+
+function classifyLazy(meta: FileMeta, category: FileCategory): LazyReason | undefined {
+  if (meta.tracked?.isBinary) return 'binary';
+  if (category === 'generated') return 'generated';
+  if (
+    (meta.tracked?.additions ?? 0) + (meta.tracked?.deletions ?? 0) > LARGE_DIFF_LINE_THRESHOLD ||
+    (meta.untracked?.size ?? 0) > MAX_UNTRACKED_EAGER_BYTES
+  )
+    return 'large';
+  return undefined;
+}
+
+async function readFileDiff(
+  repo: string,
+  target: string,
+  meta: FileMeta,
+  limit?: PatchLimit,
+  signal?: AbortSignal,
+) {
+  const { tracked, untracked, path: filePath } = meta;
+  const identity = [filePath, tracked?.oldPath ?? null, tracked?.status ?? 'untracked'];
+  const paths =
+    tracked?.oldPath && tracked.oldPath !== filePath ? [tracked.oldPath, filePath] : [filePath];
+  const trackedDiff = tracked
+    ? await streamGitPatch(
+        repo,
+        [...diffArgs(target, '--full-index'), '--', ...paths],
+        identity,
+        tracked.isBinary,
+        tracked.isBinary ? undefined : limit,
+        signal,
+      )
+    : undefined;
+
+  const disk =
+    untracked &&
+    (await readUntracked(
+      untracked,
+      [...identity, trackedDiff?.fingerprint ?? null],
+      limit,
+      signal,
+    ));
+  const isBinary = Boolean(disk?.binary || tracked?.isBinary);
+  const additions = disk ? disk.lines : (tracked?.additions ?? 0);
+  let rawPatch = isBinary ? undefined : trackedDiff?.text;
+
+  if (disk && !isBinary) {
+    rawPatch =
+      disk.text === undefined || (trackedDiff && !trackedDiff.text)
+        ? undefined
+        : buildUntrackedFilePatch(filePath, disk.text);
+    if (rawPatch && trackedDiff?.text) {
+      // A staged delete followed by an untracked recreation is a single replacement.
+      const deleted = trackedDiff.text.match(/^@@ [^\n]*\n([\s\S]*)/m)?.[1] ?? '';
+      const inserted = rawPatch.match(/^@@ [^\n]*\n([\s\S]*)/m)?.[1] ?? '';
+      const deletions = tracked?.deletions ?? 0;
+      rawPatch =
+        `diff --git a/${filePath} b/${filePath}
+--- a/${filePath}
++++ b/${filePath}
+` +
+        `@@ -${deletions ? 1 : 0},${deletions} +${additions ? 1 : 0},${additions} @@
+` +
+        deleted +
+        inserted;
+    }
+  }
+
+  const bytes = rawPatch === undefined ? 0 : Buffer.byteLength(rawPatch);
+  const lines = rawPatch?.match(/\n/g)?.length ?? 0;
+  return {
+    exceedsDetail:
+      (trackedDiff?.bytes ?? 0) + (disk?.bytes ?? 0) > MAX_DETAIL_PATCH.bytes ||
+      (trackedDiff?.lines ?? 0) + (disk?.lines ?? 0) > MAX_DETAIL_PATCH.lines,
+    fingerprint: disk?.fingerprint ?? trackedDiff!.fingerprint,
+    additions,
+    deletions: tracked?.deletions ?? 0,
+    isBinary,
+    rawPatch: limit && bytes <= limit.bytes && lines <= limit.lines ? rawPatch : undefined,
+    bytes,
+    lines,
+  };
+}
+
+export async function getWorkspaceDiffSummaries(params: {
+  members: RepoMember[];
+  isMultiRepo: boolean;
+  scope: DiffScope;
+  viewedMap: Record<string, ViewedRecord>;
+  guide?: StoredReviewGuide | null;
+}): Promise<RepoDiffSummary[]> {
+  const { members, isMultiRepo, scope, viewedMap, guide } = params;
+  const scanned = await Promise.all(members.map((member) => scanRepo(member, scope)));
+  const guidePriority = new Map<string, number>();
+  guide?.sections.slice(0, MAX_EAGER_GUIDE_CHAPTERS).forEach((section, position) => {
+    if (!Array.isArray(section?.files)) return;
+    for (const file of section.files) {
+      if (typeof file?.id !== 'string') continue;
+      if (!guidePriority.has(file.id)) guidePriority.set(file.id, position);
+    }
+  });
+  const files = scanned.flatMap(({ repo, diffTarget, files }) =>
+    files.map((meta) => ({
+      repo,
+      diffTarget,
+      meta,
+      category: categorizeFilePath(meta.path),
+      id: `${repo.id}:${meta.path}`,
+    })),
+  );
+  const stableOrder = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
+  const sourcePriority = (item: (typeof files)[number]) =>
+    item.category === 'test' || (item.category === 'code' && SOURCE_EXTENSION.test(item.meta.path))
+      ? 0
+      : 1;
+  files.sort(
+    (a, b) =>
+      (guidePriority.get(a.id) ?? Infinity) - (guidePriority.get(b.id) ?? Infinity) ||
+      sourcePriority(a) - sourcePriority(b) ||
+      stableOrder(a.repo.id, b.repo.id) ||
+      stableOrder(a.meta.path, b.meta.path),
+  );
+
+  let remainingFiles = MAX_EAGER_FILES;
+  const budget = { bytes: MAX_EAGER_TOTAL_BYTES, lines: MAX_EAGER_TOTAL_LINES };
+  async function materialize(item: (typeof files)[number], reason?: LazyReason) {
+    const { repo, diffTarget, meta, category, id } = item;
+    const limit = reason
+      ? undefined
+      : {
+          bytes: Math.min(budget.bytes, MAX_DETAIL_PATCH.bytes),
+          lines: Math.min(budget.lines, MAX_DETAIL_PATCH.lines),
+        };
+    try {
+      const diff = await readFileDiff(repo.checkoutPath, diffTarget, meta, limit);
+      const { additions, deletions, isBinary, fingerprint } = diff;
+      const lazyReason = isBinary
+        ? 'binary'
+        : reason === 'generated'
+          ? reason
+          : diff.exceedsDetail || additions + deletions > LARGE_DIFF_LINE_THRESHOLD
+            ? 'large'
+            : (reason ?? (diff.rawPatch === undefined ? 'budget' : undefined));
+      const patchLoaded = lazyReason === undefined;
+      if (patchLoaded) {
+        remainingFiles -= 1;
+        budget.bytes -= diff.bytes;
+        budget.lines -= diff.lines;
+      }
+      repo.files.push({
+        id,
+        repoId: repo.id,
+        repoName: repo.displayName,
+        path: meta.path,
+        oldPath: meta.tracked?.oldPath,
+        prefixedPath: isMultiRepo ? `${repo.displayName}/${meta.path}` : meta.path,
+        status: meta.untracked ? (meta.tracked ? 'modified' : 'untracked') : meta.tracked!.status,
+        category,
+        additions,
+        deletions,
+        isBinary,
+        fingerprint,
+        patchLoaded,
+        lazyReason,
+        rawPatch: patchLoaded ? diff.rawPatch : undefined,
+        ...computeViewedStatus(viewedMap[makeViewedKey(scope, repo.id, meta.path)], fingerprint),
+      });
+    } catch (err) {
+      repo.scanErrors ??= [];
+      repo.scanErrors.push(pathMessage(meta.path, err));
+    }
+  }
+
+  const lazy = [];
+  for (const item of files) {
+    const reason =
+      classifyLazy(item.meta, item.category) ??
+      (remainingFiles && budget.bytes && budget.lines ? undefined : 'budget');
+    if (reason) lazy.push(materialize(item, reason));
+    else await materialize(item);
+  }
+  await Promise.all(lazy);
+
+  return scanned.map(({ repo }) => {
+    repo.files.sort(
+      (a, b) =>
+        categorySortOrder(a.category) - categorySortOrder(b.category) ||
+        a.path.localeCompare(b.path),
+    );
+    repo.totalChangedFiles = repo.files.length;
+    repo.additions = repo.files.reduce((sum, file) => sum + file.additions, 0);
+    repo.deletions = repo.files.reduce((sum, file) => sum + file.deletions, 0);
+    return repo;
+  });
+}
+
 export async function getRepoDiffSummary(params: {
   member: RepoMember;
   isMultiRepo: boolean;
   scope: DiffScope;
   viewedMap: Record<string, ViewedRecord>;
 }): Promise<RepoDiffSummary> {
-  const { member, isMultiRepo, scope, viewedMap } = params;
-  const repoPath = member.checkoutPath;
-
-  try {
-    if (!(await pathExists(path.join(repoPath, '.git')))) {
-      throw new Error(`Not a Git repository: ${repoPath}`);
-    }
-
-    const [branchOut, porcelainOut, untrackedOut] = await Promise.all([
-      tryRunGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']),
-      runGit(repoPath, ['status', '--porcelain=v1', '-z']),
-      runGit(repoPath, ['ls-files', '--others', '--exclude-standard', '-z']),
-    ]);
-
-    const currentBranch = (branchOut || member.branch || 'HEAD').trim();
-    const uncommittedEntries = (porcelainOut || '').split('\0').filter((entry) => entry.length > 0);
-    // Note: in porcelain -z, renamed entries emit an extra NUL-separated source path
-    let uncommittedCount = 0;
-    for (let i = 0; i < uncommittedEntries.length; i += 1) {
-      const e = uncommittedEntries[i];
-      uncommittedCount += 1;
-      if (e.length >= 2 && (e[0] === 'R' || e[0] === 'C' || e[1] === 'R' || e[1] === 'C')) {
-        i += 1;
-      }
-    }
-
-    const { diffTarget, baseRef, mergeBase, mergedIntoBase, committedCount } =
-      await getDiffTargetForScope(repoPath, scope, currentBranch);
-
-    const [nameStatusRaw, numstatRaw] = await Promise.all([
-      runGit(repoPath, ['diff', '--no-color', '-M', '--name-status', '-z', diffTarget]),
-      runGit(repoPath, ['diff', '--no-color', '-M', '--numstat', '-z', diffTarget]),
-    ]);
-
-    const statusMap = parseNameStatusZ(nameStatusRaw);
-    const trackedStats = parseNumstatZ(numstatRaw, statusMap);
-
-    const eagerPaths: string[] = [];
-    const lazyFiles: Array<{
-      stat: GitFileStat;
-      category: FileCategory;
-      lazyReason: 'generated' | 'large' | 'binary';
-    }> = [];
-    const eagerMetaMap = new Map<string, { stat: GitFileStat; category: FileCategory }>();
-
-    for (const stat of trackedStats) {
-      const category = categorizeFilePath(stat.path);
-      const totalLines = stat.additions + stat.deletions;
-      if (stat.isBinary) {
-        lazyFiles.push({ stat, category, lazyReason: 'binary' });
-      } else if (category === 'generated') {
-        lazyFiles.push({ stat, category, lazyReason: 'generated' });
-      } else if (totalLines > LARGE_DIFF_LINE_THRESHOLD) {
-        lazyFiles.push({ stat, category, lazyReason: 'large' });
-      } else {
-        eagerPaths.push(stat.path);
-        eagerMetaMap.set(stat.path, { stat, category });
-      }
-    }
-
-    const files: DiffFileSummary[] = [];
-    const scanErrors: string[] = [];
-
-    // 1. Fetch eager diffs in batches (include oldPath for renamed files so git diff -M resolves them cleanly)
-    const parsedByPath = new Map<string, ReturnType<typeof parseUnifiedDiff>[number]>();
-    const BATCH_SIZE = 100;
-    for (let i = 0; i < eagerPaths.length; i += BATCH_SIZE) {
-      const batch = eagerPaths.slice(i, i + BATCH_SIZE);
-      const pathspecs = new Set<string>();
-      for (const p of batch) {
-        const meta = eagerMetaMap.get(p);
-        if (meta?.stat.oldPath && meta.stat.oldPath !== p) {
-          pathspecs.add(meta.stat.oldPath);
-        }
-        pathspecs.add(p);
-      }
-      const diffText = await runGit(repoPath, [
-        'diff',
-        '--no-color',
-        '-M',
-        diffTarget,
-        '--',
-        ...Array.from(pathspecs),
-      ]);
-      const parsed = parseUnifiedDiff(diffText);
-      for (const p of parsed) {
-        const key = p.newPath && p.newPath !== '/dev/null' ? p.newPath : p.oldPath;
-        if (key) parsedByPath.set(key, p);
-      }
-    }
-
-    for (const p of eagerPaths) {
-      const meta = eagerMetaMap.get(p)!;
-      const parsed = parsedByPath.get(p);
-      const rawPatch = parsed?.rawPatch ?? `${meta.stat.status}:${p}`;
-      const fingerprint = sha256Hex(rawPatch);
-      const viewedKey = makeViewedKey(scope, member.id, p);
-      const { viewedStatus, viewedAt } = computeViewedStatus(viewedMap[viewedKey], fingerprint);
-      const prefixedPath = isMultiRepo ? `${member.displayName}/${p}` : p;
-
-      files.push({
-        id: `${member.id}:${p}`,
-        repoId: member.id,
-        repoName: member.displayName,
-        path: p,
-        oldPath: meta.stat.oldPath,
-        prefixedPath,
-        status: meta.stat.status,
-        category: meta.category,
-        additions: meta.stat.additions,
-        deletions: meta.stat.deletions,
-        isBinary: parsed?.isBinary ?? meta.stat.isBinary,
-        fingerprint,
-        patchLoaded: true,
-        rawPatch: parsed?.rawPatch ?? rawPatch,
-        hunks: parsed?.hunks ?? [],
-        viewedStatus,
-        viewedAt,
-      });
-    }
-
-    // 2. Hash lazy diffs without buffering full patches into JSON response
-    const lazyResults = await Promise.all(
-      lazyFiles.map(async ({ stat, category, lazyReason }) => {
-        const pathspecs =
-          stat.oldPath && stat.oldPath !== stat.path ? [stat.oldPath, stat.path] : [stat.path];
-        let fingerprint: string;
-        try {
-          fingerprint = await hashGitCommandStdout(repoPath, [
-            'diff',
-            '--no-color',
-            '-M',
-            diffTarget,
-            '--',
-            ...pathspecs,
-          ]);
-        } catch (err) {
-          scanErrors.push(
-            `Failed to hash diff for "${stat.path}": ${err instanceof Error ? err.message : String(err)}`,
-          );
-          fingerprint = sha256Hex(
-            `${stat.status}:${stat.path}:${stat.additions}:${stat.deletions}`,
-          );
-        }
-        const viewedKey = makeViewedKey(scope, member.id, stat.path);
-        const { viewedStatus, viewedAt } = computeViewedStatus(viewedMap[viewedKey], fingerprint);
-        const prefixedPath = isMultiRepo ? `${member.displayName}/${stat.path}` : stat.path;
-
-        return {
-          id: `${member.id}:${stat.path}`,
-          repoId: member.id,
-          repoName: member.displayName,
-          path: stat.path,
-          oldPath: stat.oldPath,
-          prefixedPath,
-          status: stat.status,
-          category,
-          additions: stat.additions,
-          deletions: stat.deletions,
-          isBinary: stat.isBinary,
-          fingerprint,
-          patchLoaded: false,
-          lazyReason,
-          viewedStatus,
-          viewedAt,
-        } satisfies DiffFileSummary;
-      }),
-    );
-    files.push(...lazyResults);
-
-    // 3. Process untracked files (read-only; preserve exact paths without .trim())
-    const filesIndexByPath = new Map<string, number>();
-    for (let idx = 0; idx < files.length; idx += 1) {
-      filesIndexByPath.set(files[idx].path, idx);
-    }
-
-    const untrackedPaths = (untrackedOut || '').split('\0').filter((s) => s.length > 0);
-
-    for (const relPath of untrackedPaths) {
-      try {
-        const diskEntry = await readSafeRepoDiskEntry(repoPath, relPath);
-        if (diskEntry.kind !== 'file' && diskEntry.kind !== 'symlink') continue;
-
-        const category = categorizeFilePath(relPath);
-        const prefixedPath = isMultiRepo ? `${member.displayName}/${relPath}` : relPath;
-        const buf = diskEntry.buf;
-        const binary = diskEntry.kind === 'file' && isBinaryBuffer(buf);
-        // Uniform raw-byte fingerprint across summary and detail for all untracked files
-        const rawByteFingerprint = sha256Hex(buf);
-        const existingIdx = filesIndexByPath.get(relPath);
-        const isRecreated = existingIdx !== undefined;
-        const existingEntry = isRecreated ? files[existingIdx] : undefined;
-        const fingerprint = isRecreated
-          ? sha256Hex(`recreated:${existingEntry!.fingerprint}:${rawByteFingerprint}`)
-          : rawByteFingerprint;
-
-        const viewedKey = makeViewedKey(scope, member.id, relPath);
-        const { viewedStatus, viewedAt } = computeViewedStatus(viewedMap[viewedKey], fingerprint);
-
-        let entry: DiffFileSummary;
-        if (binary) {
-          entry = {
-            id: `${member.id}:${relPath}`,
-            repoId: member.id,
-            repoName: member.displayName,
-            path: relPath,
-            prefixedPath,
-            status: isRecreated ? 'modified' : 'untracked',
-            category,
-            additions: 0,
-            deletions: existingEntry?.deletions ?? 0,
-            isBinary: true,
-            fingerprint,
-            patchLoaded: false,
-            lazyReason: 'binary',
-            viewedStatus,
-            viewedAt,
-          };
-        } else if (diskEntry.size > MAX_UNTRACKED_EAGER_BYTES || category === 'generated') {
-          const lineCount = buf.toString('utf8').split('\n').length;
-          entry = {
-            id: `${member.id}:${relPath}`,
-            repoId: member.id,
-            repoName: member.displayName,
-            path: relPath,
-            prefixedPath,
-            status: isRecreated ? 'modified' : 'untracked',
-            category,
-            additions: lineCount,
-            deletions: existingEntry?.deletions ?? 0,
-            isBinary: false,
-            fingerprint,
-            patchLoaded: false,
-            lazyReason: category === 'generated' ? 'generated' : 'large',
-            viewedStatus,
-            viewedAt,
-          };
-        } else {
-          const text = buf.toString('utf8');
-          const built = buildUntrackedFilePatch(relPath, text);
-          const isLarge = built.additions > LARGE_DIFF_LINE_THRESHOLD;
-          entry = {
-            id: `${member.id}:${relPath}`,
-            repoId: member.id,
-            repoName: member.displayName,
-            path: relPath,
-            prefixedPath,
-            status: isRecreated ? 'modified' : 'untracked',
-            category,
-            additions: built.additions,
-            deletions: existingEntry?.deletions ?? 0,
-            isBinary: false,
-            fingerprint,
-            patchLoaded: !isLarge,
-            lazyReason: isLarge ? 'large' : undefined,
-            rawPatch: isLarge ? undefined : built.patch,
-            hunks: isLarge ? undefined : built.hunks,
-            viewedStatus,
-            viewedAt,
-          };
-        }
-
-        if (isRecreated) {
-          // Normalize staged-delete + untracked-recreate into a single reviewable entry
-          files[existingIdx] = entry;
-        } else {
-          filesIndexByPath.set(relPath, files.length);
-          files.push(entry);
-        }
-      } catch (err) {
-        scanErrors.push(
-          `Failed to read untracked file "${relPath}": ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-
-    files.sort((a, b) => {
-      const catDiff = categorySortOrder(a.category) - categorySortOrder(b.category);
-      if (catDiff !== 0) return catDiff;
-      return a.path.localeCompare(b.path);
-    });
-
-    const additions = files.reduce((sum, f) => sum + f.additions, 0);
-    const deletions = files.reduce((sum, f) => sum + f.deletions, 0);
-
-    return {
-      id: member.id,
-      displayName: member.displayName,
-      checkoutPath: repoPath,
-      relativePath: member.relativePath,
-      currentBranch,
-      baseRef,
-      mergeBase,
-      mergedIntoBase,
-      committedCount,
-      uncommittedCount,
-      totalChangedFiles: files.length,
-      additions,
-      deletions,
-      files,
-      ...(scanErrors.length > 0 ? { scanErrors } : {}),
-    };
-  } catch (err) {
-    return {
-      id: member.id,
-      displayName: member.displayName,
-      checkoutPath: repoPath,
-      relativePath: member.relativePath,
-      currentBranch: member.branch || 'unknown',
-      baseRef: null,
-      mergeBase: null,
-      committedCount: 0,
-      uncommittedCount: 0,
-      totalChangedFiles: 0,
-      additions: 0,
-      deletions: 0,
-      files: [],
-      error: err instanceof Error ? err.message : 'Failed to inspect repository',
-    };
-  }
+  const [repo] = await getWorkspaceDiffSummaries({ ...params, members: [params.member] });
+  return repo;
 }
 
 export async function getSingleFileDiff(params: {
@@ -815,71 +846,66 @@ export async function getSingleFileDiff(params: {
   scope: DiffScope;
   filePath: string;
   oldPath?: string;
+  signal?: AbortSignal;
 }): Promise<FileDiffResponse> {
-  const { member, scope, filePath, oldPath } = params;
-  const repoPath = member.checkoutPath;
-  assertSafeRepoPath(repoPath, filePath);
-  if (oldPath && oldPath !== filePath) {
-    assertSafeRepoPath(repoPath, oldPath);
-  }
+  const { member, scope, filePath, oldPath, signal } = params;
+  const repo = member.checkoutPath;
+  assertSafeRepoPath(repo, filePath);
+  if (oldPath) assertSafeRepoPath(repo, oldPath);
+  const branch = await tryRunGit(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const { diffTarget } = await getDiffTargetForScope(
+    repo,
+    scope,
+    (branch || member.branch || 'HEAD').trim(),
+  );
+  signal?.throwIfAborted();
 
-  const branchOut = await tryRunGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  const currentBranch = (branchOut || member.branch || 'HEAD').trim();
-  const { diffTarget } = await getDiffTargetForScope(repoPath, scope, currentBranch);
-
-  const pathspecs = oldPath && oldPath !== filePath ? [oldPath, filePath] : [filePath];
-
-  // Check if file is tracked or has git diff
-  const diffText = await runGit(repoPath, [
-    'diff',
-    '--no-color',
-    '-M',
-    diffTarget,
-    '--',
-    ...pathspecs,
+  const paths = oldPath && oldPath !== filePath ? [oldPath, filePath] : [filePath];
+  const [stats, untrackedPaths] = await Promise.all([
+    trackedStats(repo, diffTarget, paths),
+    runGit(repo, ['ls-files', '--others', '--exclude-standard', '-z', '--', filePath]),
   ]);
-
-  if (diffText.trim()) {
-    const parsed = parseUnifiedDiff(diffText);
-    const matched =
-      parsed.find((p) => p.newPath === filePath || p.oldPath === filePath) ?? parsed[0];
-    return {
-      fileId: `${member.id}:${filePath}`,
-      repoId: member.id,
-      path: filePath,
-      fingerprint: sha256Hex(diffText),
-      isBinary: matched?.isBinary ?? false,
-      rawPatch: matched?.rawPatch ?? diffText,
-      hunks: matched?.hunks ?? [],
-    };
+  let tracked = stats.find((stat) => stat.path === filePath);
+  if (tracked?.status === 'added' || tracked?.oldPath) {
+    // A path-filtered rename search can miss a source or pair a different one.
+    const names = await runGit(repo, [...diffArgs(diffTarget, '--name-status', '-z'), '--']);
+    const original = parseNameStatusZ(names).get(filePath);
+    if (original && original.oldPath !== tracked.oldPath) {
+      const exactPaths = original.oldPath ? [original.oldPath, filePath] : [filePath];
+      tracked = (await trackedStats(repo, diffTarget, exactPaths)).find(
+        (stat) => stat.path === filePath,
+      );
+    }
   }
-
-  // Otherwise check untracked file on disk (read-only) with uniform raw-byte fingerprint
-  const diskEntry = await readSafeRepoDiskEntry(repoPath, filePath);
-  if (diskEntry.kind !== 'file' && diskEntry.kind !== 'symlink') {
+  // Check containment even if Git excluded the path (for example under a symbolic directory).
+  const disk =
+    !tracked || untrackedPaths.split('\0').includes(filePath)
+      ? await diffConcurrency.run(() => inspectRepoDiskEntry(repo, filePath))
+      : undefined;
+  const untracked =
+    untrackedPaths.split('\0').includes(filePath) &&
+    (disk?.kind === 'file' || disk?.kind === 'symlink')
+      ? disk
+      : undefined;
+  if (!tracked && !untracked)
     throw new Error(`File not found or unreadable in repository: ${filePath}`);
-  }
-  const buf = diskEntry.buf;
-  const rawByteFingerprint = sha256Hex(buf);
-  if (diskEntry.kind === 'file' && isBinaryBuffer(buf)) {
-    return {
-      fileId: `${member.id}:${filePath}`,
-      repoId: member.id,
-      path: filePath,
-      fingerprint: rawByteFingerprint,
-      isBinary: true,
-      hunks: [],
-    };
-  }
-  const built = buildUntrackedFilePatch(filePath, buf.toString('utf8'));
+
+  const { fingerprint, isBinary, rawPatch } = await readFileDiff(
+    repo,
+    diffTarget,
+    { path: filePath, tracked, untracked },
+    MAX_DETAIL_PATCH,
+    signal,
+  );
   return {
     fileId: `${member.id}:${filePath}`,
     repoId: member.id,
     path: filePath,
-    fingerprint: rawByteFingerprint,
-    isBinary: false,
-    rawPatch: built.patch,
-    hunks: built.hunks,
+    fingerprint,
+    isBinary,
+    rawPatch,
+    patchLoaded: rawPatch !== undefined,
+    lazyReason: isBinary ? 'binary' : rawPatch === undefined ? 'large' : undefined,
   };
 }
 
@@ -895,9 +921,7 @@ export async function getFileContent(params: {
   assertSafeRepoPath(repoPath, filePath);
 
   if (side === 'new') {
-    const diskEntry = await readSafeRepoDiskEntry(repoPath, filePath, {
-      maxBytes: MAX_FILE_CONTENT_BYTES,
-    });
+    const diskEntry = await readSafeRepoDiskEntry(repoPath, filePath, MAX_FILE_CONTENT_BYTES);
     if (diskEntry.kind !== 'file' && diskEntry.kind !== 'symlink') {
       return {
         repoId: member.id,

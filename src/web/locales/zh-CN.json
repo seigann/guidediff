@@ -134,6 +134,8 @@
     "lazyGenerated": "自动生成 / 锁文件（默认按需加载以保持首屏极速）",
     "lazyLarge": "超大差异文件（>1000 行，按需加载）",
     "lazyBinary": "二进制文件",
+    "lazyBudget": "差异等待按需加载",
+    "diffLimit": "差异超出显示上限。可切换到「当前」或「原始」查看可用的文件内容。",
     "lazyDefault": "按需加载差异",
     "loading": "加载中...",
     "loadDiff": "加载差异",

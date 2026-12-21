@@ -123,7 +123,7 @@ export function useKeyboardShortcuts({
         const nextFile = orderedVisibleFiles[nextIdx];
         if (!nextFile) return;
         if (state.focusedFileId === null) {
-          state.scrollToFileInCurrentStream(nextFile.id);
+          state.scrollToFileInCurrentStream(nextFile.id, autoMarkViewed);
         } else {
           state.openFocusedTab(nextFile.id, autoMarkViewed);
         }

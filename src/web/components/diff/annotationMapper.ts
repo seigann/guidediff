@@ -1,15 +1,11 @@
 import type {
   AnnotationSide,
   DiffLineAnnotation,
+  FileDiffMetadata,
   LineAnnotation,
   SelectedLineRange,
 } from '@pierre/diffs';
-import type {
-  CommentSide,
-  DiffFileSummary,
-  FocusedFileViewMode,
-  ReviewComment,
-} from '../../../shared/types.js';
+import type { CommentSide, FocusedFileViewMode, ReviewComment } from '../../../shared/types.js';
 import type { AnnotationPayload, DraftLineSelection } from './types.js';
 
 export function toAnnotationSide(side: CommentSide): AnnotationSide {
@@ -20,33 +16,25 @@ export function fromAnnotationSide(side?: AnnotationSide): CommentSide {
   return side === 'deletions' ? 'old' : 'new';
 }
 
-export function buildFallbackPatch(file: DiffFileSummary): string {
-  if (file.rawPatch && file.rawPatch.trim()) {
-    return file.rawPatch;
-  }
-  const hunks = file.hunks ?? [];
-  const oldP =
-    file.status === 'added' || file.status === 'untracked'
-      ? '/dev/null'
-      : `a/${file.oldPath || file.path}`;
-  const newP = file.status === 'deleted' ? '/dev/null' : `b/${file.path}`;
-  const lines: string[] = [
-    `diff --git a/${file.oldPath || file.path} b/${file.path}`,
-    `--- ${oldP}`,
-    `+++ ${newP}`,
-  ];
-  for (const h of hunks) {
-    lines.push(h.header);
-    for (const l of h.lines) {
-      const prefix = l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' ';
-      lines.push(`${prefix}${l.content}`);
+function* patchLines(diff: FileDiffMetadata, side: CommentSide) {
+  const old = side === 'old';
+  const lines = old ? diff.deletionLines : diff.additionLines;
+  for (const hunk of diff.hunks) {
+    let number = old ? hunk.deletionStart : hunk.additionStart;
+    for (const block of hunk.hunkContent) {
+      const index = old ? block.deletionLineIndex : block.additionLineIndex;
+      const size = block.type === 'context' ? block.lines : old ? block.deletions : block.additions;
+      const tone: 'context' | 'del' | 'add' =
+        block.type === 'context' ? 'context' : old ? 'del' : 'add';
+      for (let i = 0; i < size; i += 1) {
+        yield { number: number++, tone, text: lines[index + i]?.replace(/\r?\n$/, '') };
+      }
     }
   }
-  return lines.join('\n');
 }
 
 export function extractLinesSnippet(
-  file: DiffFileSummary,
+  diff: FileDiffMetadata | null,
   sel: DraftLineSelection,
   newFileText?: string | null,
   oldFileText?: string | null,
@@ -72,38 +60,28 @@ export function extractLinesSnippet(
     }
   }
 
-  const lineMap = new Map<number, string>();
-  for (const h of file.hunks ?? []) {
-    for (const l of h.lines) {
-      if (sel.side === 'old' && l.oldLine !== null) {
-        lineMap.set(l.oldLine, l.content);
-      } else if (sel.side === 'new' && l.newLine !== null) {
-        lineMap.set(l.newLine, l.content);
-      }
-    }
-  }
-
   const formatted: string[] = [];
   const raw: string[] = [];
-  for (let ln = sel.startLine; ln <= Math.min(sel.endLine, sel.startLine + 7); ln += 1) {
-    const code = lineMap.get(ln);
-    if (code !== undefined) {
-      formatted.push(`${ln}: ${code}`);
-      raw.push(code);
+  if (diff) {
+    for (const { number, text } of patchLines(diff, sel.side)) {
+      if (number > Math.min(sel.endLine, sel.startLine + 7)) break;
+      if (number >= sel.startLine && text !== undefined) {
+        formatted.push(`${number}: ${text}`);
+        raw.push(text);
+      }
     }
   }
   return { formatted: formatted.join('\n'), raw: raw.join('\n') };
 }
 
-export function buildLineToneMap(file: DiffFileSummary): Map<string, 'add' | 'del' | 'context'> {
+export function buildLineToneMap(
+  diff: FileDiffMetadata | null,
+): Map<string, 'add' | 'del' | 'context'> {
   const map = new Map<string, 'add' | 'del' | 'context'>();
-  for (const h of file.hunks ?? []) {
-    for (const l of h.lines) {
-      if (l.oldLine !== null) {
-        map.set(`old:${l.oldLine}`, l.type === 'del' ? 'del' : 'context');
-      }
-      if (l.newLine !== null) {
-        map.set(`new:${l.newLine}`, l.type === 'add' ? 'add' : 'context');
+  if (diff) {
+    for (const side of ['old', 'new'] as const) {
+      for (const { number, tone } of patchLines(diff, side)) {
+        map.set(`${side}:${number}`, tone);
       }
     }
   }

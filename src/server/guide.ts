@@ -20,7 +20,7 @@ import type {
   StoredReviewGuide,
   WorkspaceTopology,
 } from '../shared/types.js';
-import { getRepoDiffSummary } from './gitDiff.js';
+import { getWorkspaceDiffSummaries } from './gitDiff.js';
 import { resolveInstalledCliBin, StateStore } from './stateStore.js';
 import { detectWorkspaceTopology } from './workspace.js';
 
@@ -127,16 +127,12 @@ export async function scanWorkspaceForGuide(
   const topology = await detectWorkspaceTopology(rawWorkspacePath);
   const isMultiRepo = topology.mode === 'multi-repo';
 
-  const repos = await Promise.all(
-    topology.members.map((member) =>
-      getRepoDiffSummary({
-        member,
-        isMultiRepo,
-        scope,
-        viewedMap: {},
-      }),
-    ),
-  );
+  const repos = await getWorkspaceDiffSummaries({
+    members: topology.members,
+    isMultiRepo,
+    scope,
+    viewedMap: {},
+  });
 
   repos.sort((a, b) => {
     const aHas = a.totalChangedFiles > 0 ? 0 : 1;

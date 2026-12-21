@@ -29,6 +29,11 @@ import { readInitialUrlState, syncReviewUrl } from '../hooks/useUrlSync.js';
 import i18n from '../i18n.js';
 import type { GuideReadingMode } from '../preferences.js';
 
+import { diffDraftKey, useDiffDraftStore } from './diffDraftStore.js';
+import { createDiffLoadQueue } from './diffLoadQueue.js';
+
+export type DiffSurface = 'stream' | 'focused';
+
 export interface JumpState {
   nonce: number;
   target: { kind: 'file' | 'chapter'; id: string } | null;
@@ -68,6 +73,7 @@ interface ReviewStoreInternal {
   lastGuideVersion: string | null;
   initializedViewWs: string | null;
   initialViewParam: StreamMode | null;
+  renderedDiffs: Set<string>;
   manuallyUnviewedIds: Set<string>;
   autoMarkInFlightIds: Set<string>;
   toastTimerId: ReturnType<typeof setTimeout> | null;
@@ -98,7 +104,6 @@ export interface ReviewStoreState {
   collapsedCards: Record<string, boolean>;
   collapseUndoStack: string[];
   focusedViewModes: Record<string, FocusedFileViewMode>;
-  fileCommentNonces: Record<string, number>;
   fileContentCache: Record<string, FileContentPair>;
   diffErrors: Record<string, string>;
   deliveringKeys: Record<string, boolean>;
@@ -133,12 +138,20 @@ export interface ReviewStoreState {
   selectStreamMode: (nextMode: StreamMode, autoMarkViewed: boolean) => void;
   openFocusedTab: (fileId: string, autoMarkViewed: boolean) => void;
   selectFocusedTab: (fileId: string, autoMarkViewed: boolean) => void;
-  closeFocusedTab: (fileId: string) => void;
-  scrollToFileInCurrentStream: (fileId: string) => void;
-  selectChapter: (chapterId: string, readingMode: GuideReadingMode) => void;
-  clickGuideChapter: (chapterId: string, readingMode: GuideReadingMode) => void;
+  closeFocusedTab: (fileId: string, autoMarkViewed?: boolean) => void;
+  scrollToFileInCurrentStream: (fileId: string, autoMarkViewed?: boolean) => void;
+  selectChapter: (
+    chapterId: string,
+    readingMode: GuideReadingMode,
+    autoMarkViewed?: boolean,
+  ) => void;
+  clickGuideChapter: (
+    chapterId: string,
+    readingMode: GuideReadingMode,
+    autoMarkViewed?: boolean,
+  ) => void;
   toggleGuideChapterTree: (chapterId: string) => void;
-  selectFileInGuide: (fileId: string, chapterId?: string) => void;
+  selectFileInGuide: (fileId: string, chapterId?: string, autoMarkViewed?: boolean) => void;
 
   // Card folding
   toggleCollapseCard: (fileId: string) => void;
@@ -147,8 +160,13 @@ export interface ReviewStoreState {
 
   // Viewed state & file content
   toggleViewed: (file: DiffFileSummary) => Promise<void>;
-  autoMarkViewedFile: (file: DiffFileSummary, enabled: boolean) => Promise<void>;
-  loadLazyDiff: (file: DiffFileSummary) => Promise<void>;
+  recordRenderedDiff: (file: DiffFileSummary, surface: DiffSurface, version: string) => void;
+  autoMarkViewedFile: (
+    file: DiffFileSummary,
+    enabled: boolean,
+    surface?: DiffSurface,
+  ) => Promise<void>;
+  loadLazyDiff: (file: DiffFileSummary, signal?: AbortSignal) => Promise<void>;
   loadFileContentSide: (file: DiffFileSummary, side: CommentSide) => Promise<string | null>;
   loadBothSides: (
     file: DiffFileSummary,
@@ -171,7 +189,7 @@ export interface ReviewStoreState {
   deliverPendingComments: (
     params: DeliverPendingCommentsParams,
   ) => Promise<DeliverPendingCommentsResult>;
-  jumpToComment: (comment: ReviewComment) => void;
+  jumpToComment: (comment: ReviewComment, autoMarkViewed?: boolean) => void;
 
   resetStore: (initialUrl?: {
     wsPath?: string;
@@ -218,7 +236,6 @@ function createInitialData(overrides?: {
     collapsedCards: {} as Record<string, boolean>,
     collapseUndoStack: [] as string[],
     focusedViewModes: {} as Record<string, FocusedFileViewMode>,
-    fileCommentNonces: {} as Record<string, number>,
     fileContentCache: {} as Record<string, FileContentPair>,
     diffErrors: {} as Record<string, string>,
     deliveringKeys: {} as Record<string, boolean>,
@@ -232,6 +249,7 @@ function createInitialData(overrides?: {
       lastGuideVersion: null,
       initializedViewWs: null,
       initialViewParam: urlInit.initialView,
+      renderedDiffs: new Set<string>(),
       manuallyUnviewedIds: new Set<string>(),
       autoMarkInFlightIds: new Set<string>(),
       toastTimerId: null,
@@ -387,14 +405,27 @@ function applyViewedStateLocal(
 }
 
 export const useReviewStore = create<ReviewStoreState>((set, get) => {
+  const queueDiffLoad = createDiffLoadQueue();
+  const evidenceKey = (state: ReviewStoreState, file: DiffFileSummary, surface: DiffSurface) =>
+    JSON.stringify([
+      state.review?.generatedAt,
+      diffDraftKey(selectEffectiveWs(state), state.scope, file),
+      surface,
+    ]);
+  const liveFile = (state: ReviewStoreState, file: DiffFileSummary) =>
+    state.review?.repos
+      .find((repo) => repo.id === file.repoId)
+      ?.files.find((item) => item.id === file.id && item.fingerprint === file.fingerprint);
+
   const maybeAutoMarkLeavingFocused = (nextFocusedId: string | null, autoMarkViewed: boolean) => {
     const state = get();
-    if (!autoMarkViewed || state.focusedFileId === null || state.focusedFileId === nextFocusedId) {
+    if (state.focusedFileId === null || state.focusedFileId === nextFocusedId) {
       return;
     }
     const prevFile = selectAllFiles(state.review).find((f) => f.id === state.focusedFileId);
     if (prevFile && prevFile.patchLoaded && !prevFile.isBinary) {
-      void state.autoMarkViewedFile(prevFile, true);
+      void state.autoMarkViewedFile(prevFile, autoMarkViewed, 'focused');
+      state._internal.renderedDiffs.delete(evidenceKey(state, prevFile, 'focused'));
     }
   };
 
@@ -422,16 +453,24 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
     setQuickOpenOpen: (open) => set({ quickOpenOpen: open }),
     toggleQuickOpen: () => set((s) => ({ quickOpenOpen: !s.quickOpenOpen })),
     toggleOnlyUnviewed: () => set((s) => ({ onlyUnviewed: !s.onlyUnviewed })),
-    setActiveFileId: (fileId) => set({ activeFileId: fileId }),
+    setActiveFileId: (fileId) =>
+      set((s) => (s.activeFileId === fileId ? s : { activeFileId: fileId })),
     setFocusedViewMode: (fileId, mode) =>
       set((s) => ({ focusedViewModes: { ...s.focusedViewModes, [fileId]: mode } })),
-    triggerFileComment: (fileId) =>
-      set((s) => ({
-        fileCommentNonces: {
-          ...s.fileCommentNonces,
-          [fileId]: (s.fileCommentNonces[fileId] ?? 0) + 1,
-        },
-      })),
+    triggerFileComment: (fileId) => {
+      const state = get();
+      const file = selectAllFiles(state.review).find((item) => item.id === fileId);
+      if (file && state.review) {
+        useDiffDraftStore
+          .getState()
+          .select(diffDraftKey(selectEffectiveWs(state), state.review.scope, file), {
+            side: 'new',
+            startLine: 0,
+            endLine: 0,
+            isFileLevel: true,
+          });
+      }
+    },
 
     selectWorkspace: (nextWs) => {
       const { scope, _internal } = get();
@@ -472,6 +511,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       if (!targetWs) return;
       const internal = get()._internal;
       const seq = ++internal.loadSeq;
+      internal.renderedDiffs.clear();
       set({ loading: true, error: null });
 
       try {
@@ -574,7 +614,8 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       set({ focusedFileId: fileId, activeFileId: fileId });
     },
 
-    closeFocusedTab: (fileId) => {
+    closeFocusedTab: (fileId, autoMarkViewed = false) => {
+      if (get().focusedFileId === fileId) maybeAutoMarkLeavingFocused(null, autoMarkViewed);
       set((s) => {
         const idx = s.openFileTabs.indexOf(fileId);
         const nextTabs = s.openFileTabs.filter((id) => id !== fileId);
@@ -590,7 +631,8 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       });
     },
 
-    scrollToFileInCurrentStream: (fileId) => {
+    scrollToFileInCurrentStream: (fileId, autoMarkViewed = false) => {
+      maybeAutoMarkLeavingFocused(null, autoMarkViewed);
       set((s) => ({
         activeFileId: fileId,
         focusedFileId: null,
@@ -602,7 +644,8 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       }));
     },
 
-    selectChapter: (chapterId, readingMode) => {
+    selectChapter: (chapterId, readingMode, autoMarkViewed = false) => {
+      maybeAutoMarkLeavingFocused(null, autoMarkViewed);
       const state = get();
       const effectiveWs = selectEffectiveWs(state);
       set((s) => ({
@@ -621,7 +664,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       if (effectiveWs) syncReviewUrl(effectiveWs, state.scope, 'guide');
     },
 
-    clickGuideChapter: (chapterId, readingMode) => {
+    clickGuideChapter: (chapterId, readingMode, autoMarkViewed = false) => {
       const state = get();
       if (readingMode === 'chapter') {
         if (state.activeChapterId === chapterId && state.focusedFileId === null) {
@@ -633,10 +676,11 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
           }));
           return;
         }
-        state.selectChapter(chapterId, readingMode);
+        state.selectChapter(chapterId, readingMode, autoMarkViewed);
         return;
       }
 
+      maybeAutoMarkLeavingFocused(null, autoMarkViewed);
       const effectiveWs = selectEffectiveWs(state);
       set((s) => ({
         activeChapterId: chapterId,
@@ -660,7 +704,8 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       }));
     },
 
-    selectFileInGuide: (fileId, chapterId) => {
+    selectFileInGuide: (fileId, chapterId, autoMarkViewed = false) => {
+      maybeAutoMarkLeavingFocused(null, autoMarkViewed);
       const state = get();
       const targetChapter = chapterId ?? findChapterIdForFile(state.review, fileId);
       const effectiveWs = selectEffectiveWs(state);
@@ -759,18 +804,43 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       }
     },
 
-    autoMarkViewedFile: async (file, enabled) => {
+    recordRenderedDiff: (file, surface, version) => {
+      const state = get();
+      const current = liveFile(state, file);
+      if (
+        state.loading ||
+        version !== state.review?.generatedAt ||
+        !current?.patchLoaded ||
+        !current.rawPatch ||
+        current.isBinary ||
+        (surface === 'focused' ? state.focusedFileId !== file.id : state.focusedFileId !== null)
+      )
+        return;
+      state._internal.renderedDiffs.add(evidenceKey(state, file, surface));
+    },
+
+    autoMarkViewedFile: async (file, enabled, surface = 'stream') => {
       const state = get();
       const effectiveWs = selectEffectiveWs(state);
-      if (!enabled || !state.review || !effectiveWs || selectMutationsDisabled(state)) {
+      if (
+        !enabled ||
+        !state.review ||
+        state.loading ||
+        state.scope !== state.review.scope ||
+        !effectiveWs ||
+        effectiveWs !== state.wsPath
+      ) {
         return;
       }
-      if (file.viewedStatus === 'viewed') return;
+      if (!state._internal.renderedDiffs.has(evidenceKey(state, file, surface))) return;
+      const current = liveFile(state, file);
+      if (!current?.patchLoaded || current.viewedStatus === 'viewed') return;
       if (state._internal.manuallyUnviewedIds.has(file.id)) return;
-      if (state._internal.autoMarkInFlightIds.has(file.id)) return;
 
       const reqSeq = state._internal.loadSeq;
-      state._internal.autoMarkInFlightIds.add(file.id);
+      const requestKey = JSON.stringify([reqSeq, file.id, file.fingerprint]);
+      if (state._internal.autoMarkInFlightIds.has(requestKey)) return;
+      state._internal.autoMarkInFlightIds.add(requestKey);
       try {
         const res = await setFileViewed({
           ws: effectiveWs,
@@ -787,72 +857,93 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       } catch {
         // Silent for background auto-mark
       } finally {
-        get()._internal.autoMarkInFlightIds.delete(file.id);
+        state._internal.autoMarkInFlightIds.delete(requestKey);
       }
     },
 
-    loadLazyDiff: async (file) => {
+    loadLazyDiff: (file, signal) => {
       const state = get();
       const effectiveWs = selectEffectiveWs(state);
-      if (!effectiveWs || !state.review) return;
+      const scope = state.review?.scope;
+      if (!effectiveWs || !scope || scope !== state.scope) return Promise.resolve();
+
       const reqSeq = state._internal.loadSeq;
-
-      set((s) => {
-        if (!(file.id in s.diffErrors)) return s;
-        const { [file.id]: _removed, ...rest } = s.diffErrors;
-        return { diffErrors: rest };
-      });
-
-      try {
-        const res = await fetchFileDiff(
-          effectiveWs,
-          file.repoId,
-          file.path,
-          state.review.scope,
-          file.oldPath,
+      const isCurrent = () => {
+        const next = get();
+        return (
+          !signal?.aborted &&
+          reqSeq === next._internal.loadSeq &&
+          state.wsPath === next.wsPath &&
+          scope === next.scope &&
+          liveFile(next, file)
         );
-        if (reqSeq !== get()._internal.loadSeq) return;
+      };
 
-        if (res.fingerprint && res.fingerprint !== file.fingerprint) {
-          get().showToast(i18n.t('app.fileChangedOnDiskToast'));
-        }
+      return queueDiffLoad(async () => {
+        const current = isCurrent();
+        if (!current || current.patchLoaded) return;
 
         set((s) => {
-          if (!s.review) return s;
-          const { [file.id]: _cleared, ...restErrors } = s.diffErrors;
-          return {
-            diffErrors: restErrors,
-            review: {
-              ...s.review,
-              repos: s.review.repos.map((r) =>
-                r.id !== file.repoId
-                  ? r
-                  : {
-                      ...r,
-                      files: r.files.map((f) =>
-                        f.id !== file.id
-                          ? f
-                          : {
-                              ...f,
-                              patchLoaded: true,
-                              isBinary: res.isBinary,
-                              rawPatch: res.rawPatch,
-                              hunks: res.hunks,
-                            },
-                      ),
-                    },
-              ),
-            },
-          };
+          if (!(file.id in s.diffErrors)) return s;
+          const { [file.id]: _removed, ...rest } = s.diffErrors;
+          return { diffErrors: rest };
         });
-      } catch (err) {
-        if (reqSeq !== get()._internal.loadSeq) return;
-        const message = err instanceof Error ? err.message : i18n.t('app.loadDiffError');
-        set((s) => ({
-          diffErrors: { ...s.diffErrors, [file.id]: message },
-        }));
-        get().showToast(message, true);
-      }
+
+        try {
+          const res = await fetchFileDiff(
+            effectiveWs,
+            file.repoId,
+            file.path,
+            scope,
+            file.oldPath,
+            signal,
+          );
+          if (!isCurrent()) return;
+
+          if (res.fingerprint !== file.fingerprint) {
+            throw new Error(i18n.t('app.fileChangedOnDiskToast'));
+          }
+          if (!res.patchLoaded && !res.isBinary) {
+            throw new Error(i18n.t('diffCanvas.diffLimit'));
+          }
+
+          set((s) => {
+            if (!s.review) return s;
+            const { [file.id]: _cleared, ...restErrors } = s.diffErrors;
+            return {
+              diffErrors: restErrors,
+              review: {
+                ...s.review,
+                repos: s.review.repos.map((r) =>
+                  r.id !== file.repoId
+                    ? r
+                    : {
+                        ...r,
+                        files: r.files.map((f) =>
+                          f.id !== file.id || f.fingerprint !== file.fingerprint
+                            ? f
+                            : {
+                                ...f,
+                                patchLoaded: res.patchLoaded,
+                                lazyReason: res.lazyReason,
+                                isBinary: res.isBinary,
+                                rawPatch: res.rawPatch,
+                              },
+                        ),
+                      },
+                ),
+              },
+            };
+          });
+        } catch (err) {
+          if (!isCurrent()) return;
+          const message = err instanceof Error ? err.message : i18n.t('app.loadDiffError');
+          set((s) => ({
+            diffErrors: { ...s.diffErrors, [file.id]: message },
+          }));
+          get().showToast(message, true);
+        }
+      }, signal);
     },
 
     loadFileContentSide: async (file, side) => {
@@ -1054,13 +1145,15 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
       }
     },
 
-    jumpToComment: (comment) => {
+    jumpToComment: (comment, autoMarkViewed = false) => {
       const state = get();
       const targetId = `${comment.repoId}:${comment.filePath}`;
       const file = selectAllFiles(state.review).find((f) => f.id === targetId);
       if (!file) return;
 
       const chapterId = findChapterIdForFile(state.review, targetId);
+      const inGuide = state.streamMode === 'guide' && state.review?.guide && chapterId;
+      maybeAutoMarkLeavingFocused(inGuide ? null : targetId, autoMarkViewed);
       set((s) => {
         const next: Partial<ReviewStoreState> = {
           activeFileId: targetId,

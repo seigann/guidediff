@@ -5,6 +5,13 @@ import type {
   WorkspaceReviewResponse,
 } from '../src/shared/types.js';
 import {
+  diffDraftKey,
+  draftRangeKey,
+  isDiffPinned,
+  useDiffDraftStore,
+} from '../src/web/store/diffDraftStore.js';
+import { createDiffLoadQueue, shouldAutoLoadDiff } from '../src/web/store/diffLoadQueue.js';
+import {
   makeDeliveryKey,
   selectAllFiles,
   selectEffectiveWs,
@@ -405,7 +412,7 @@ describe('Zustand reviewStore state transitions & selectors', () => {
             fingerprint: lazyFile.fingerprint,
             isBinary: false,
             rawPatch: 'diff --git a/src/large.ts b/src/large.ts\n',
-            hunks: [],
+            patchLoaded: true,
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
@@ -428,5 +435,130 @@ describe('Zustand reviewStore state transitions & selectors', () => {
     useReviewStore.setState({ diffErrors: { [lazyFile.id]: 'Transient error' } });
     useReviewStore.getState().changeScope('uncommitted');
     expect(useReviewStore.getState().diffErrors).toEqual({});
+  });
+});
+
+describe('windowed review diffs', () => {
+  beforeEach(() => {
+    useReviewStore.getState().resetStore({ wsPath: '/workspace/demo', scope: 'branch' });
+    useDiffDraftStore.setState({ files: {} });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('isolates selections and unsaved new and editing forms by workspace, scope, fingerprint, side and range', () => {
+    const file = makeFile();
+    useReviewStore.setState({ review: makeReview([file]) });
+    const drafts = useDiffDraftStore.getState();
+    const key = diffDraftKey('/workspace/demo', 'branch', file);
+    const newRange = { side: 'new' as const, startLine: 2, endLine: 3, isFileLevel: false };
+    const oldRange = { ...newRange, side: 'old' as const };
+    const composerKey = draftRangeKey(newRange);
+    const editKey = draftRangeKey(oldRange, 'existing-id');
+    drafts.select(key, newRange);
+    drafts.setForm(key, composerKey, { body: 'new draft', tag: 'ask' });
+    drafts.setForm(key, editKey, { body: 'editing', tag: 'must' });
+    useReviewStore.getState().triggerFileComment(file.id);
+    const state = useDiffDraftStore.getState();
+    expect(state.files[key]).toMatchObject({
+      selection: { startLine: 0, endLine: 0, isFileLevel: true },
+      forms: {
+        [composerKey]: { body: 'new draft', tag: 'ask' },
+        [editKey]: { body: 'editing', tag: 'must' },
+      },
+    });
+    expect(state.files[key].forms?.[draftRangeKey(oldRange)]).toBeUndefined();
+    expect(state.files[key].forms?.[draftRangeKey({ ...newRange, startLine: 1 })]).toBeUndefined();
+    for (const other of [
+      diffDraftKey('/workspace/other', 'branch', file),
+      diffDraftKey('/workspace/demo', 'uncommitted', file),
+      diffDraftKey('/workspace/demo', 'branch', { ...file, fingerprint: 'fp-2' }),
+      diffDraftKey('/workspace/demo', 'branch', { ...file, id: 'other' }),
+    ]) {
+      expect(state.files[other]).toBeUndefined();
+      expect(isDiffPinned(state.files[other])).toBe(false);
+    }
+    expect(isDiffPinned(state.files[key])).toBe(true);
+    drafts.finishNew(key, draftRangeKey({ side: 'new', startLine: 0, endLine: 0 }));
+    drafts.finishNew(key, composerKey);
+    expect(isDiffPinned(useDiffDraftStore.getState().files[key])).toBe(true);
+    drafts.setForm(key, editKey, null);
+    expect(isDiffPinned(useDiffDraftStore.getState().files[key])).toBe(false);
+    drafts.pinExpanded(key);
+    expect(isDiffPinned(useDiffDraftStore.getState().files[key])).toBe(true);
+  });
+
+  it('rejects /api/file-diff fingerprint mismatches before publishing the patch', async () => {
+    const file = makeFile({ patchLoaded: false, lazyReason: 'budget' });
+    useReviewStore.setState({ review: makeReview([file]) });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ fingerprint: 'new-fingerprint', rawPatch: 'new patch', patchLoaded: true }),
+    );
+    await useReviewStore.getState().loadLazyDiff(file);
+    const state = useReviewStore.getState();
+    expect(state.review?.repos[0].files[0]).toBe(file);
+    expect(state.diffErrors[file.id]).toMatch(/refresh/);
+  });
+
+  it('automatically loads only budget placeholders and limits outstanding requests to four', async () => {
+    for (const reason of ['budget', 'large', 'generated', 'binary', undefined] as const) {
+      const file = makeFile({ patchLoaded: false, lazyReason: reason });
+      expect(shouldAutoLoadDiff(file, false)).toBe(reason === 'budget');
+      expect(shouldAutoLoadDiff(file, true)).toBe(false);
+      expect(shouldAutoLoadDiff({ ...file, patchLoaded: true }, false)).toBe(false);
+    }
+    const run = createDiffLoadQueue();
+    const controllers = Array.from({ length: 7 }, () => new AbortController());
+    const started: number[] = [];
+    const settle: Array<() => void> = [];
+    const work = controllers.map((controller, i) =>
+      run(() => {
+        started.push(i);
+        return new Promise((resolve) => {
+          settle[i] = resolve;
+          controller.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+      }, controller.signal),
+    );
+    expect(started).toEqual([0, 1, 2, 3]);
+    controllers[4].abort();
+    controllers[0].abort();
+    await work[0];
+    await work[4];
+    expect(started).toEqual([0, 1, 2, 3, 5]);
+    settle[1]();
+    await work[1];
+    expect(started).toEqual([0, 1, 2, 3, 5, 6]);
+    for (const i of [2, 3, 5, 6]) settle[i]();
+    await Promise.all(work);
+  });
+
+  it('requires a current visible render for both stream and focused automatic Viewed actions', async () => {
+    const stream = makeFile({ rawPatch: 'rendered stream diff' });
+    const focused = makeFile({ path: 'src/focused.ts', rawPatch: 'rendered focused diff' });
+    const shell = makeFile({ path: 'src/shell.ts', patchLoaded: false, lazyReason: 'budget' });
+    const review = makeReview([stream, focused, shell]);
+    useReviewStore.setState({ review });
+    const state = useReviewStore.getState();
+    const setViewed = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json({ ok: true, viewedStatus: 'viewed' }));
+
+    await state.autoMarkViewedFile(stream, true);
+    state.recordRenderedDiff(stream, 'stream', 'stale review');
+    state.recordRenderedDiff(shell, 'stream', review.generatedAt);
+    await state.autoMarkViewedFile(stream, true);
+    await state.autoMarkViewedFile(shell, true);
+    state.openFocusedTab(focused.id, true);
+    state.selectStreamMode('all', true);
+    expect(setViewed).not.toHaveBeenCalled();
+
+    state.recordRenderedDiff(stream, 'stream', review.generatedAt);
+    await state.autoMarkViewedFile(stream, true);
+    expect(setViewed).toHaveBeenCalledTimes(1);
+    state.openFocusedTab(focused.id, true);
+    state.recordRenderedDiff(focused, 'focused', review.generatedAt);
+    state.closeFocusedTab(focused.id, true);
+    expect(setViewed).toHaveBeenCalledTimes(2);
   });
 });

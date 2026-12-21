@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   CommentSide,
@@ -9,7 +10,9 @@ import type {
   ThemeMode,
 } from '../../../shared/types.js';
 import type { DiffDisplayOptions } from '../../preferences.js';
-import type { FileContentPair } from '../../store/reviewStore.js';
+import { isDiffPinned, useDiffDraftStore } from '../../store/diffDraftStore.js';
+import { shouldAutoLoadDiff } from '../../store/diffLoadQueue.js';
+import type { DiffSurface, FileContentPair } from '../../store/reviewStore.js';
 import type { FlashLineTarget } from '../diff/types.js';
 import { FileHeaderBar } from '../FileHeaderBar.js';
 import { PierreDiffView } from '../PierreDiffView.js';
@@ -19,6 +22,7 @@ const LAZY_REASON_KEY = {
   generated: 'diffCanvas.lazyGenerated',
   large: 'diffCanvas.lazyLarge',
   binary: 'diffCanvas.lazyBinary',
+  budget: 'diffCanvas.lazyBudget',
 } as const;
 
 export interface FileDiffBodyProps {
@@ -27,13 +31,15 @@ export interface FileDiffBodyProps {
   theme: ThemeMode;
   diffOptions: DiffDisplayOptions;
   fileComments: ReviewComment[];
-  fileCommentNonce: number;
+  draftKey: string;
+  reviewVersion: string;
+  surface?: DiffSurface;
+  allowAutoLoad?: boolean;
   flashLineTarget: FlashLineTarget | null;
   cachedContent?: FileContentPair;
   diffError?: string;
-  loadingDiffId: string | null;
   loadingSideKey: string | null;
-  onStartLoadLazyDiff: (file: DiffFileSummary) => Promise<void>;
+  onLoadLazyDiff: (file: DiffFileSummary, signal?: AbortSignal) => Promise<void>;
   onLoadBothSides: (
     file: DiffFileSummary,
   ) => Promise<{ oldText: string | null; newText: string | null }>;
@@ -58,13 +64,15 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
   theme,
   diffOptions,
   fileComments,
-  fileCommentNonce,
+  draftKey,
+  reviewVersion,
+  surface = 'stream',
+  allowAutoLoad = true,
   flashLineTarget,
   cachedContent,
   diffError,
-  loadingDiffId,
   loadingSideKey,
-  onStartLoadLazyDiff,
+  onLoadLazyDiff,
   onLoadBothSides,
   onCreateComment,
   onEditComment,
@@ -72,13 +80,51 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
   onCopyText,
 }) => {
   const { t } = useTranslation();
+  const [loading, setLoading] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const cancelLoad = useCallback((controller: AbortController | undefined | null) => {
+    if (controller && request.current === controller) {
+      request.current = null;
+      controller.abort();
+      setLoading(false);
+    }
+  }, []);
+
+  const beginLoad = useCallback(() => {
+    if (request.current || viewMode !== 'diff') return;
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    void onLoadLazyDiff(file, controller.signal).finally(() => {
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
+    });
+    return controller;
+  }, [file, onLoadLazyDiff, viewMode]);
+
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      request.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!allowAutoLoad || !shouldAutoLoadDiff(file, Boolean(diffError))) return;
+    const controller = beginLoad();
+    return () => cancelLoad(controller);
+  }, [allowAutoLoad, file, diffError, beginLoad, cancelLoad]);
+
   const sideKey = `${file.id}:${viewMode === 'original' ? 'old' : 'new'}`;
   const fileFlash = flashLineTarget && flashLineTarget.fileId === file.id ? flashLineTarget : null;
 
   if (viewMode === 'diff' && !file.patchLoaded) {
     const lazyKey =
       file.lazyReason && file.lazyReason in LAZY_REASON_KEY
-        ? LAZY_REASON_KEY[file.lazyReason as keyof typeof LAZY_REASON_KEY]
+        ? LAZY_REASON_KEY[file.lazyReason]
         : 'diffCanvas.lazyDefault';
     return (
       <div
@@ -90,11 +136,11 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
           <button
             type="button"
             className="btn btn-primary btn-xs"
-            disabled={loadingDiffId === file.id}
-            onClick={() => void onStartLoadLazyDiff(file)}
+            disabled={loading}
+            onClick={beginLoad}
             data-testid={`load-lazy-${file.id}`}
           >
-            {loadingDiffId === file.id
+            {loading
               ? t('diffCanvas.loading')
               : diffError
                 ? t('app.retry')
@@ -120,7 +166,9 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
       theme={theme}
       diffOptions={diffOptions}
       comments={fileComments}
-      fileCommentNonce={fileCommentNonce}
+      draftKey={draftKey}
+      reviewVersion={reviewVersion}
+      surface={surface}
       flashLineTarget={fileFlash}
       newFileText={cachedContent?.newText}
       oldFileText={cachedContent?.oldText}
@@ -136,6 +184,8 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
 
 export interface FileDiffCardProps extends Omit<FileDiffBodyProps, 'viewMode'> {
   isCollapsed: boolean;
+  nearViewport: boolean;
+  placeholderHeight: number;
   isActive: boolean;
   mutationsDisabled: boolean;
   guideSummary?: string;
@@ -150,12 +200,15 @@ export interface FileDiffCardProps extends Omit<FileDiffBodyProps, 'viewMode'> {
 export const FileDiffCard: React.FC<FileDiffCardProps> = ({
   file,
   isCollapsed,
+  nearViewport,
+  placeholderHeight,
   isActive,
   mutationsDisabled,
   guideSummary,
   guideDrift,
   fileComments,
   registerRef,
+  draftKey,
   onToggleCollapse,
   onOpenFocusedTab,
   onToggleViewed,
@@ -163,10 +216,17 @@ export const FileDiffCard: React.FC<FileDiffCardProps> = ({
   ...bodyProps
 }) => {
   const isViewed = file.viewedStatus === 'viewed';
+  const pinned = useDiffDraftStore((state) => isDiffPinned(state.files[draftKey]));
+  const setRef = useCallback(
+    (node: HTMLElement | null) => registerRef(file.id, node),
+    [registerRef, file.id],
+  );
+  const mountBody = pinned || (!isCollapsed && nearViewport);
 
   return (
     <section
-      ref={(el) => registerRef(file.id, el)}
+      ref={setRef}
+      data-window-file={file.id}
       className={`vs-file-sec ${isCollapsed ? 'is-collapsed' : ''} ${isViewed ? 'is-viewed' : ''} ${isActive ? 'is-focused' : ''}`}
       data-testid={`file-section-${file.id}`}
     >
@@ -194,10 +254,29 @@ export const FileDiffCard: React.FC<FileDiffCardProps> = ({
         </div>
       )}
 
-      {!isCollapsed && (
-        <div className="vs-diff-area">
-          <FileDiffBody {...bodyProps} file={file} fileComments={fileComments} viewMode="diff" />
+      {mountBody ? (
+        <div
+          className="vs-diff-area"
+          hidden={isCollapsed}
+          data-diff-body={String(file.patchLoaded)}
+        >
+          <FileDiffBody
+            {...bodyProps}
+            draftKey={draftKey}
+            allowAutoLoad={nearViewport && !isCollapsed}
+            file={file}
+            fileComments={fileComments}
+            viewMode="diff"
+          />
         </div>
+      ) : (
+        !isCollapsed && (
+          <div
+            aria-hidden="true"
+            data-diff-window-placeholder
+            style={{ height: placeholderHeight }}
+          />
+        )
       )}
     </section>
   );

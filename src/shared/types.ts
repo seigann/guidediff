@@ -38,27 +38,6 @@ export interface WorkspaceTopology {
   scanErrors?: string[];
 }
 
-export interface DiffLine {
-  type: 'context' | 'add' | 'del';
-  oldLine: number | null;
-  newLine: number | null;
-  content: string;
-}
-
-export interface DiffHunk {
-  header: string;
-  oldStart: number;
-  oldLines: number;
-  newStart: number;
-  newLines: number;
-  lines: DiffLine[];
-}
-
-export interface SplitDiffRow {
-  left: DiffLine | null;
-  right: DiffLine | null;
-}
-
 export interface DiffFileSummary {
   id: string;
   repoId: string;
@@ -73,9 +52,8 @@ export interface DiffFileSummary {
   isBinary: boolean;
   fingerprint: string;
   patchLoaded: boolean;
-  lazyReason?: 'generated' | 'large' | 'binary';
+  lazyReason?: 'generated' | 'large' | 'binary' | 'budget';
   rawPatch?: string;
-  hunks?: DiffHunk[];
   viewedStatus: ViewedStatus;
   viewedAt?: string;
 }
@@ -270,7 +248,8 @@ export interface FileDiffResponse {
   fingerprint: string;
   isBinary: boolean;
   rawPatch?: string;
-  hunks: DiffHunk[];
+  patchLoaded: boolean;
+  lazyReason?: DiffFileSummary['lazyReason'];
 }
 
 export interface FileContentResponse {

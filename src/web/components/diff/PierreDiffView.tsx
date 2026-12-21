@@ -23,10 +23,11 @@ import type {
 } from '../../../shared/types.js';
 import { buildDiffUnsafeCSS } from '../../diffWorker.js';
 import type { DiffDisplayOptions } from '../../preferences.js';
+import { draftRangeKey, useDiffDraftStore } from '../../store/diffDraftStore.js';
+import { type DiffSurface, useReviewStore } from '../../store/reviewStore.js';
 import { CommentComposer, CommentThread, type HoveredCommentRange } from '../InlineCommentBox.js';
 import {
   buildDiffAnnotations,
-  buildFallbackPatch,
   buildLineToneMap,
   buildSingleFileAnnotations,
   extractLinesSnippet,
@@ -50,7 +51,9 @@ interface PierreDiffViewProps {
   theme: ThemeMode;
   diffOptions: DiffDisplayOptions;
   comments: ReviewComment[];
-  fileCommentNonce: number;
+  draftKey: string;
+  reviewVersion: string;
+  surface: DiffSurface;
   flashLineTarget?: FlashLineTarget | null;
   newFileText?: string | null;
   oldFileText?: string | null;
@@ -76,7 +79,9 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   theme,
   diffOptions,
   comments,
-  fileCommentNonce,
+  draftKey,
+  reviewVersion,
+  surface,
   flashLineTarget,
   newFileText,
   oldFileText,
@@ -88,10 +93,21 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   onCopyText,
 }) => {
   const { t } = useTranslation();
-  const [draftSelection, setDraftSelection] = useState<DraftLineSelection | null>(null);
+  const draftSelection = useDiffDraftStore((state) => state.files[draftKey]?.selection ?? null);
+  const setDraftSelection = useCallback(
+    (selection: DraftLineSelection) => {
+      useDiffDraftStore.getState().select(draftKey, selection);
+    },
+    [draftKey],
+  );
+  const cancelDraft = useCallback(
+    (selection: DraftLineSelection) =>
+      useDiffDraftStore.getState().finishNew(draftKey, draftRangeKey(selection)),
+    [draftKey],
+  );
   const [hoveredRange, setHoveredRange] = useState<HoveredCommentRange | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
-  const [lastSeenNonce, setLastSeenNonce] = useState(fileCommentNonce);
+  const [renderedDiff, setRenderedDiff] = useState<HTMLElement | null>(null);
 
   const hostWrapRef = useRef<HTMLDivElement | null>(null);
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
@@ -99,11 +115,40 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   const { baseName } = useMemo(() => splitPathParts(file.path), [file.path]);
 
   useEffect(() => {
-    if (fileCommentNonce > lastSeenNonce) {
-      setLastSeenNonce(fileCommentNonce);
-      setDraftSelection({ side: 'new', startLine: 0, endLine: 0, isFileLevel: true });
-    }
-  }, [fileCommentNonce, lastSeenNonce]);
+    if (viewMode !== 'diff' || !file.patchLoaded || !renderedDiff?.isConnected) return;
+    const root = renderedDiff.closest('.vs-editor-scroll, .vs-focused-scroll');
+    if (!root) return;
+
+    let frame = 0;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        cancelAnimationFrame(frame);
+        if (
+          !entry?.isIntersecting ||
+          entry.intersectionRect.height <= 0 ||
+          entry.intersectionRect.width <= 0
+        )
+          return;
+        frame = requestAnimationFrame(() => {
+          const rect = renderedDiff.getBoundingClientRect();
+          const viewport = root.getBoundingClientRect();
+          if (
+            root.contains(renderedDiff) &&
+            rect.bottom > viewport.top &&
+            rect.top < viewport.bottom
+          ) {
+            useReviewStore.getState().recordRenderedDiff(file, surface, reviewVersion);
+          }
+        });
+      },
+      { root },
+    );
+    observer.observe(renderedDiff);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [file, renderedDiff, reviewVersion, surface, viewMode]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -125,7 +170,20 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
     };
   }, [ctxMenu]);
 
-  const lineToneMap = useMemo(() => buildLineToneMap(file), [file]);
+  const parsedFileDiff = useMemo<FileDiffMetadata | null>(() => {
+    const patchText = file.rawPatch;
+    if (!patchText) return null;
+    try {
+      const patches = parsePatchFiles(patchText, {
+        cacheKeyPrefix: `${file.id}:${file.fingerprint}`,
+      });
+      return patches[0]?.files[0] ?? null;
+    } catch {
+      return null;
+    }
+  }, [file.rawPatch, file.id, file.fingerprint]);
+
+  const lineToneMap = useMemo(() => buildLineToneMap(parsedFileDiff), [parsedFileDiff]);
 
   const fileLevelComments = useMemo(
     () => comments.filter((c) => c.startLine === 0 && c.endLine === 0),
@@ -224,19 +282,6 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
     };
   }, [flashLineTarget, file.id, viewMode, diffOptions.diffStyle]);
 
-  const parsedFileDiff = useMemo<FileDiffMetadata | null>(() => {
-    const patchText = buildFallbackPatch(file);
-    if (!patchText.trim()) return null;
-    try {
-      const patches = parsePatchFiles(patchText, {
-        cacheKeyPrefix: `${file.id}:${file.fingerprint}`,
-      });
-      return patches[0]?.files[0] ?? null;
-    } catch {
-      return null;
-    }
-  }, [file]);
-
   const unsafeCSS = useMemo(
     () =>
       buildDiffUnsafeCSS({
@@ -247,18 +292,21 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
     [theme, diffOptions.bgIntensity, diffOptions.tabSize],
   );
 
-  const handleRangeCommit = useCallback((range: SelectedLineRange | null) => {
-    if (!range) return;
-    const startLine = Math.min(range.start, range.end);
-    const endLine = Math.max(range.start, range.end);
-    if (startLine <= 0) return;
-    setDraftSelection({
-      side: fromAnnotationSide(range.endSide ?? range.side),
-      startLine,
-      endLine,
-      isFileLevel: false,
-    });
-  }, []);
+  const handleRangeCommit = useCallback(
+    (range: SelectedLineRange | null) => {
+      if (!range) return;
+      const startLine = Math.min(range.start, range.end);
+      const endLine = Math.max(range.start, range.end);
+      if (startLine <= 0) return;
+      setDraftSelection({
+        side: fromAnnotationSide(range.endSide ?? range.side),
+        startLine,
+        endLine,
+        isFileLevel: false,
+      });
+    },
+    [setDraftSelection],
+  );
 
   const loadDiffFiles = useCallback(async () => {
     const { oldText, newText } = await onLoadBothSides(file);
@@ -306,6 +354,10 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       onGutterUtilityClick: handleRangeCommit,
       onLineSelectionEnd: handleRangeCommit,
       loadDiffFiles,
+      onPostRender: (node, _instance, phase) => {
+        if (phase !== 'unmount' && node.shadowRoot?.querySelector('[data-line]'))
+          setRenderedDiff(node);
+      },
       unsafeCSS,
     }),
     [theme, diffOptions, handleRangeCommit, loadDiffFiles, unsafeCSS],
@@ -346,7 +398,14 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       },
       unsafeCSS,
     }),
-    [theme, diffOptions.overflow, diffOptions.showLineNumbers, viewMode, unsafeCSS],
+    [
+      theme,
+      diffOptions.overflow,
+      diffOptions.showLineNumbers,
+      viewMode,
+      unsafeCSS,
+      setDraftSelection,
+    ],
   );
 
   const diffAnnotations = useMemo(
@@ -385,13 +444,14 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   const renderAnnotationSlot = useCallback(
     (payload: AnnotationPayload) => {
       const snippetInfo = payload.composer
-        ? extractLinesSnippet(file, payload.composer, newFileText, oldFileText)
+        ? extractLinesSnippet(parsedFileDiff, payload.composer, newFileText, oldFileText)
         : null;
 
       return (
         <div className={`vs-thread-cell tone-${payload.tone}`} data-testid="inline-annotation-slot">
           {payload.comments.length > 0 && (
             <CommentThread
+              draftKey={draftKey}
               comments={payload.comments}
               fileName={baseName}
               onEdit={onEditComment}
@@ -403,12 +463,13 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
           {payload.composer && (
             <CommentComposer
               fileName={baseName}
+              draftKey={draftKey}
               side={payload.composer.side}
               startLine={payload.composer.startLine}
               endLine={payload.composer.endLine}
               isFileLevel={payload.composer.isFileLevel}
               suggestedCode={snippetInfo?.raw}
-              onCancel={() => setDraftSelection(null)}
+              onCancel={() => cancelDraft(payload.composer!)}
               onSubmit={async (body) => {
                 const sel = payload.composer!;
                 await onCreateComment({
@@ -418,7 +479,6 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
                   codeSnippet: snippetInfo?.formatted ?? '',
                   body,
                 });
-                setDraftSelection(null);
               }}
             />
           )}
@@ -426,7 +486,9 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       );
     },
     [
-      file,
+      parsedFileDiff,
+      cancelDraft,
+      draftKey,
       baseName,
       newFileText,
       oldFileText,
@@ -443,6 +505,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
     <div className="vs-file-threads" data-testid={`file-threads-${file.id}`}>
       {fileLevelComments.length > 0 && (
         <CommentThread
+          draftKey={draftKey}
           comments={fileLevelComments}
           fileName={baseName}
           onEdit={onEditComment}
@@ -453,11 +516,12 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       {draftSelection?.isFileLevel && (
         <CommentComposer
           fileName={baseName}
+          draftKey={draftKey}
           side="new"
           startLine={0}
           endLine={0}
           isFileLevel
-          onCancel={() => setDraftSelection(null)}
+          onCancel={() => cancelDraft(draftSelection)}
           onSubmit={async (body) => {
             await onCreateComment({
               side: 'new',
@@ -466,7 +530,6 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
               codeSnippet: '',
               body,
             });
-            setDraftSelection(null);
           }}
         />
       )}
@@ -572,6 +635,18 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
         className="pierre-diff-host"
         data-testid={`pierre-diff-${file.id}`}
         data-view-mode={diffOptions.diffStyle}
+        onClickCapture={(event) => {
+          if (
+            event.nativeEvent
+              .composedPath()
+              .some(
+                (node) =>
+                  node instanceof Element &&
+                  node.matches('[data-expand-button], [data-unmodified-lines]'),
+              )
+          )
+            useDiffDraftStore.getState().pinExpanded(draftKey);
+        }}
         onPointerDownCapture={handleHostPointerDown}
         onContextMenu={handleHostContextMenu}
       >

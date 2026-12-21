@@ -21,6 +21,10 @@
   overflow-x: hidden;
 }
 
+.vs-editor-scroll {
+  overflow-anchor: none;
+}
+
 /* Always-visible Clean Guide Header */
 .vs-guide-bar {
   padding: 18px var(--vs-ed-pad) 16px;

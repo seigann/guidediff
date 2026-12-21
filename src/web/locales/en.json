@@ -137,6 +137,8 @@
     "lazyGenerated": "Generated or lock file (loaded on demand for fast initial render)",
     "lazyLarge": "Large diff (>1000 lines, loaded on demand)",
     "lazyBinary": "Binary file",
+    "lazyBudget": "Diff queued for loading",
+    "diffLimit": "This diff exceeds the display limit. Use Current or Original to view available file content.",
     "lazyDefault": "Load diff on demand",
     "loading": "Loading...",
     "loadDiff": "Load diff",

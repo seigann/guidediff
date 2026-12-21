@@ -3,8 +3,11 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DiffFileSummary } from '../../shared/types.js';
 
+import type { CardPosition } from './canvas/useCardWindow.js';
+
 interface DiffMinimapProps {
   files: DiffFileSummary[];
+  layout: { positions: Map<string, CardPosition>; total: number };
   activeFileId: string | null;
   scrollFraction: number;
   viewportFraction: number;
@@ -14,6 +17,7 @@ interface DiffMinimapProps {
 
 export const DiffMinimap: React.FC<DiffMinimapProps> = ({
   files,
+  layout,
   activeFileId,
   scrollFraction,
   viewportFraction,
@@ -22,15 +26,12 @@ export const DiffMinimap: React.FC<DiffMinimapProps> = ({
 }) => {
   const { t } = useTranslation();
   const segments = useMemo(() => {
-    const weights = files.map((f) => Math.max(4, f.additions + f.deletions));
-    const total = weights.reduce((s, w) => s + w, 0) || 1;
-    let offset = 0;
-
-    return files.map((f, idx) => {
-      const w = weights[idx];
-      const topPct = (offset / total) * 100;
-      const heightPct = Math.max(0.45, (w / total) * 100);
-      offset += w;
+    const total = layout.total || 1;
+    return files.flatMap((f) => {
+      const position = layout.positions.get(f.id);
+      if (!position) return [];
+      const topPct = (position.top / total) * 100;
+      const heightPct = Math.max(0.45, (position.height / total) * 100);
       const totalDelta = f.additions + f.deletions;
       const addRatio = totalDelta > 0 ? f.additions / totalDelta : 0;
       const delRatio = totalDelta > 0 ? f.deletions / totalDelta : 0;
@@ -42,7 +43,7 @@ export const DiffMinimap: React.FC<DiffMinimapProps> = ({
         delRatio,
       };
     });
-  }, [files]);
+  }, [files, layout]);
 
   const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

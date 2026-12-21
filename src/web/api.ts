@@ -49,10 +49,11 @@ export function fetchFileDiff(
   filePath: string,
   scope: DiffScope,
   oldPath?: string,
+  signal?: AbortSignal,
 ): Promise<FileDiffResponse> {
   const q = new URLSearchParams({ ws, repo, path: filePath, scope });
   if (oldPath) q.set('oldPath', oldPath);
-  return apiFetch(`/api/file-diff?${q.toString()}`);
+  return apiFetch(`/api/file-diff?${q.toString()}`, { signal });
 }
 
 export function fetchFileContent(

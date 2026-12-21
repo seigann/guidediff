@@ -2,7 +2,9 @@ import { WorkerPoolContextProvider } from '@pierre/diffs/react';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 import { getUnsentComments } from '../shared/commentFormat.js';
+import type { DiffFileSummary } from '../shared/types.js';
 import { DiffCanvas } from './components/DiffCanvas.js';
 import { QuickOpenModal } from './components/QuickOpenModal.js';
 import { RightDrawer } from './components/RightDrawer.js';
@@ -26,8 +28,66 @@ export const App: React.FC = () => {
   const { t } = useTranslation();
   const { prefs, setTheme, setGuideReadingMode, updateDiff, updateList } = useReviewPreferences();
 
-  const store = useReviewStore();
-  const fileRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const store = useReviewStore(
+    useShallow((state) => ({
+      activeChapterId: state.activeChapterId,
+      activeFileId: state.activeFileId,
+      changeScope: state.changeScope,
+      clickGuideChapter: state.clickGuideChapter,
+      closeFocusedTab: state.closeFocusedTab,
+      collapsedCards: state.collapsedCards,
+      createGlobalComment: state.createGlobalComment,
+      createLineComment: state.createLineComment,
+      deleteComment: state.deleteComment,
+      deliverPendingComments: state.deliverPendingComments,
+      diffErrors: state.diffErrors,
+      editComment: state.editComment,
+      error: state.error,
+      expandedTreeChapters: state.expandedTreeChapters,
+      fileContentCache: state.fileContentCache,
+      flashLineTarget: state.flashLineTarget,
+      focusedFileId: state.focusedFileId,
+      focusedViewModes: state.focusedViewModes,
+      jumpState: state.jumpState,
+      jumpToComment: state.jumpToComment,
+      loadBothSides: state.loadBothSides,
+      loadFileContentSide: state.loadFileContentSide,
+      loadLazyDiff: state.loadLazyDiff,
+      loadReview: state.loadReview,
+      loading: state.loading,
+      onlyUnviewed: state.onlyUnviewed,
+      openFileTabs: state.openFileTabs,
+      openFocusedTab: state.openFocusedTab,
+      quickOpenOpen: state.quickOpenOpen,
+      review: state.review,
+      rightDrawerOpen: state.rightDrawerOpen,
+      rightDrawerTab: state.rightDrawerTab,
+      scope: state.scope,
+      selectChapter: state.selectChapter,
+      selectFileInGuide: state.selectFileInGuide,
+      selectFocusedTab: state.selectFocusedTab,
+      selectStreamMode: state.selectStreamMode,
+      selectWorkspace: state.selectWorkspace,
+      setActiveFileId: state.setActiveFileId,
+      setFocusedViewMode: state.setFocusedViewMode,
+      setQuickOpenOpen: state.setQuickOpenOpen,
+      setRightDrawerOpen: state.setRightDrawerOpen,
+      setRightDrawerTab: state.setRightDrawerTab,
+      sidebarOpen: state.sidebarOpen,
+      streamMode: state.streamMode,
+      toast: state.toast,
+      toggleCollapseAll: state.toggleCollapseAll,
+      toggleCollapseCard: state.toggleCollapseCard,
+      toggleGuideChapterTree: state.toggleGuideChapterTree,
+      toggleOnlyUnviewed: state.toggleOnlyUnviewed,
+      toggleRightDrawer: state.toggleRightDrawer,
+      toggleSidebar: state.toggleSidebar,
+      toggleViewed: state.toggleViewed,
+      triggerFileComment: state.triggerFileComment,
+      workspaces: state.workspaces,
+      wsPath: state.wsPath,
+    })),
+  );
   const canvasContainerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -93,11 +153,6 @@ export const App: React.FC = () => {
     [store.review?.comments],
   );
 
-  const registerFileRef = useCallback((fileId: string, el: HTMLElement | null) => {
-    if (el) fileRefs.current.set(fileId, el);
-    else fileRefs.current.delete(fileId);
-  }, []);
-
   const copyTextToClipboard = useCallback(
     async (text: string) => {
       if (!text) return;
@@ -126,11 +181,17 @@ export const App: React.FC = () => {
     onCopyText: (text) => void copyTextToClipboard(text),
   });
 
+  const autoMarkViewedFile = useCallback(
+    (file: DiffFileSummary) => {
+      void useReviewStore.getState().autoMarkViewedFile(file, prefs.list.autoMarkViewed);
+    },
+    [prefs.list.autoMarkViewed],
+  );
+
   const poolOptions = useMemo(
     () => ({
       workerFactory: createDiffWorker,
-      poolSize: 2,
-      mainThreadMaxCharacters: 4000,
+      poolSize: Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)),
     }),
     [],
   );
@@ -169,7 +230,7 @@ export const App: React.FC = () => {
           fileById={fileById}
           onSelectStreamMode={(m) => store.selectStreamMode(m, prefs.list.autoMarkViewed)}
           onSelectFocusedTab={(id) => store.selectFocusedTab(id, prefs.list.autoMarkViewed)}
-          onCloseFocusedTab={store.closeFocusedTab}
+          onCloseFocusedTab={(id) => store.closeFocusedTab(id, prefs.list.autoMarkViewed)}
           onToggleSidebar={store.toggleSidebar}
           onToggleOnlyUnviewed={store.toggleOnlyUnviewed}
           onToggleRightDrawer={store.toggleRightDrawer}
@@ -230,8 +291,12 @@ export const App: React.FC = () => {
                 onToggleOnlyUnviewed={store.toggleOnlyUnviewed}
                 onUpdateListOptions={updateList}
                 onSelectFile={(id) => store.openFocusedTab(id, prefs.list.autoMarkViewed)}
-                onSelectFileInGuide={store.selectFileInGuide}
-                onClickGuideChapter={(id) => store.clickGuideChapter(id, prefs.guideReadingMode)}
+                onSelectFileInGuide={(id, chapterId) =>
+                  store.selectFileInGuide(id, chapterId, prefs.list.autoMarkViewed)
+                }
+                onClickGuideChapter={(id) =>
+                  store.clickGuideChapter(id, prefs.guideReadingMode, prefs.list.autoMarkViewed)
+                }
                 onToggleGuideChapterTree={store.toggleGuideChapterTree}
                 onSwitchToAllChanges={() =>
                   store.selectStreamMode('all', prefs.list.autoMarkViewed)
@@ -262,7 +327,7 @@ export const App: React.FC = () => {
               autoMarkViewed={prefs.list.autoMarkViewed}
               collapsedCards={store.collapsedCards}
               focusedViewModes={store.focusedViewModes}
-              fileCommentNonces={store.fileCommentNonces}
+              reviewVersion={store.review.generatedAt}
               fileContentCache={store.fileContentCache}
               diffErrors={store.diffErrors}
               jumpNonce={store.jumpState.nonce}
@@ -270,14 +335,14 @@ export const App: React.FC = () => {
               flashLineTarget={store.flashLineTarget}
               canvasContainerRef={canvasContainerRef}
               onChangeGuideReadingMode={setGuideReadingMode}
-              onSelectChapter={(id) => store.selectChapter(id, prefs.guideReadingMode)}
+              onSelectChapter={(id) =>
+                store.selectChapter(id, prefs.guideReadingMode, prefs.list.autoMarkViewed)
+              }
               onToggleCollapse={store.toggleCollapseCard}
               onOpenFocusedTab={(id) => store.openFocusedTab(id, prefs.list.autoMarkViewed)}
               onChangeFocusedViewMode={store.setFocusedViewMode}
               onToggleViewed={(f) => void store.toggleViewed(f)}
-              onAutoMarkViewedFile={(f) =>
-                void store.autoMarkViewedFile(f, prefs.list.autoMarkViewed)
-              }
+              onAutoMarkViewedFile={autoMarkViewedFile}
               onTriggerFileComment={store.triggerFileComment}
               onLoadLazyDiff={store.loadLazyDiff}
               onLoadFileContentSide={store.loadFileContentSide}
@@ -287,7 +352,6 @@ export const App: React.FC = () => {
               onDeleteComment={store.deleteComment}
               onCopyText={(txt) => void copyTextToClipboard(txt)}
               onRefresh={() => store.wsPath && void store.loadReview(store.wsPath, store.scope)}
-              registerFileRef={registerFileRef}
               onActiveFileVisible={store.setActiveFileId}
             />
 
@@ -303,7 +367,7 @@ export const App: React.FC = () => {
               comments={store.review.comments}
               onChangeTab={store.setRightDrawerTab}
               onClose={() => store.setRightDrawerOpen(false)}
-              onJumpToComment={store.jumpToComment}
+              onJumpToComment={(comment) => store.jumpToComment(comment, prefs.list.autoMarkViewed)}
               onCreateGlobalComment={store.createGlobalComment}
               onEditComment={store.editComment}
               onDeleteComment={store.deleteComment}

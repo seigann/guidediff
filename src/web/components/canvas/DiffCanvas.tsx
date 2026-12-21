@@ -17,6 +17,7 @@ import type {
 } from '../../../shared/types.js';
 import { cleanChapterTitle } from '../../commentTags.js';
 import type { DiffDisplayOptions, GuideReadingMode } from '../../preferences.js';
+import { diffDraftKey } from '../../store/diffDraftStore.js';
 import type { FileContentPair } from '../../store/reviewStore.js';
 import { DiffMinimap } from '../DiffMinimap.js';
 import type { FlashLineTarget } from '../diff/types.js';
@@ -25,6 +26,7 @@ import { GuideRequestPanel } from '../GuideRequestPanel.js';
 import { type ChapterDisplayEntry, ChapterSection } from './ChapterSection.js';
 import { FileDiffBody, FileDiffCard } from './FileDiffCard.js';
 import { GuideOverviewBanner } from './GuideOverviewBanner.js';
+import { useCardWindow } from './useCardWindow.js';
 
 interface DiffCanvasProps {
   workspaceRoot: string;
@@ -48,7 +50,7 @@ interface DiffCanvasProps {
   autoMarkViewed: boolean;
   collapsedCards: Record<string, boolean>;
   focusedViewModes: Record<string, FocusedFileViewMode>;
-  fileCommentNonces: Record<string, number>;
+  reviewVersion: string;
   fileContentCache: Record<string, FileContentPair>;
   diffErrors: Record<string, string>;
   jumpNonce: number;
@@ -63,7 +65,7 @@ interface DiffCanvasProps {
   onToggleViewed: (file: DiffFileSummary) => void;
   onAutoMarkViewedFile: (file: DiffFileSummary) => void;
   onTriggerFileComment: (fileId: string) => void;
-  onLoadLazyDiff: (file: DiffFileSummary) => Promise<void>;
+  onLoadLazyDiff: (file: DiffFileSummary, signal?: AbortSignal) => Promise<void>;
   onLoadFileContentSide: (file: DiffFileSummary, side: CommentSide) => Promise<string | null>;
   onLoadBothSides: (
     file: DiffFileSummary,
@@ -82,7 +84,6 @@ interface DiffCanvasProps {
   onDeleteComment: (commentId: string) => Promise<void>;
   onCopyText: (text: string) => void;
   onRefresh: () => void;
-  registerFileRef: (fileId: string, el: HTMLElement | null) => void;
   onActiveFileVisible?: (fileId: string) => void;
 }
 
@@ -108,7 +109,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   autoMarkViewed,
   collapsedCards,
   focusedViewModes,
-  fileCommentNonces,
+  reviewVersion,
   fileContentCache,
   diffErrors,
   jumpNonce,
@@ -131,11 +132,9 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   onDeleteComment,
   onCopyText,
   onRefresh,
-  registerFileRef,
   onActiveFileVisible,
 }) => {
   const { t } = useTranslation();
-  const [loadingDiffId, setLoadingDiffId] = useState<string | null>(null);
   const [loadingSideKey, setLoadingSideKey] = useState<string | null>(null);
   const [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({});
   const [stalePanelOpen, setStalePanelOpen] = useState(false);
@@ -143,13 +142,27 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
 
   const streamScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollPositionsRef = useRef<Map<string, number>>(new Map());
-  const sectionNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const chapterNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const suppressAutoMarkUntilRef = useRef<number>(0);
   const prevStreamKeyRef = useRef<string>('');
   const prevFocusedRef = useRef<string | null>(focusedFileId);
 
   const streamKey = `${workspaceRoot}::${scope}::${streamMode}::${guideReadingMode}::${activeChapterId ?? ''}`;
+
+  const layoutKey = JSON.stringify([
+    streamKey,
+    reviewVersion,
+    diffOptions.diffStyle,
+    diffOptions.overflow,
+    diffOptions.tabSize,
+    diffOptions.expandUnchanged,
+    diffOptions.showLineNumbers,
+    diffOptions.diffIndicators,
+  ]);
+  const cardWindow = useCardWindow(streamScrollRef, layoutKey, streamKey, focusedFileId === null);
+  const sectionNodesRef = cardWindow.nodes;
+  const { positionRef, rememberAnchor } = cardWindow;
+  const scrollFrame = useRef(0);
 
   const activeRepos = useMemo(() => repos.filter((r) => r.totalChangedFiles > 0), [repos]);
 
@@ -299,10 +312,11 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
 
     if (isNowStream && (wasFocused || streamChanged)) {
       const savedTop = scrollPositionsRef.current.get(streamKey) ?? 0;
-      suppressAutoMarkUntilRef.current = Date.now() + 700;
       requestAnimationFrame(() => {
-        if (streamScrollRef.current) {
-          streamScrollRef.current.scrollTop = savedTop;
+        const root = streamScrollRef.current;
+        if (root && root.scrollTop !== savedTop) {
+          suppressAutoMarkUntilRef.current = Date.now() + 700;
+          root.scrollTop = savedTop;
         }
       });
     }
@@ -335,18 +349,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
 
   useEffect(() => {
     if (!focusedFile) return;
-    if (focusedMode === 'diff') {
-      if (
-        !focusedFile.patchLoaded &&
-        !focusedFile.isBinary &&
-        loadingDiffId !== focusedFile.id &&
-        !diffErrors[focusedFile.id]
-      ) {
-        setLoadingDiffId(focusedFile.id);
-        onLoadLazyDiff(focusedFile).finally(() => setLoadingDiffId(null));
-      }
-      return;
-    }
+    if (focusedMode === 'diff') return;
 
     const side: CommentSide = focusedMode === 'original' ? 'old' : 'new';
     const cached = fileContentCache[focusedFile.id];
@@ -358,92 +361,67 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     onLoadFileContentSide(focusedFile, side).finally(() => {
       setLoadingSideKey((cur) => (cur === key ? null : cur));
     });
-  }, [
-    focusedFile,
-    focusedMode,
-    fileContentCache,
-    diffErrors,
-    loadingDiffId,
-    onLoadLazyDiff,
-    onLoadFileContentSide,
-  ]);
+  }, [focusedFile, focusedMode, fileContentCache, onLoadFileContentSide]);
 
-  const handleStreamScroll = useCallback(() => {
+  const processStreamScroll = useCallback(() => {
     const el = streamScrollRef.current;
     if (!el) return;
-    scrollPositionsRef.current.set(streamKey, el.scrollTop);
-
+    const top = el.scrollTop;
+    scrollPositionsRef.current.set(streamKey, top);
     const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-    const frac = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
-    const viewportFrac = Math.max(
-      0.05,
-      Math.min(1, el.clientHeight / Math.max(1, el.scrollHeight)),
+    const frac = Math.max(0, Math.min(1, top / maxScroll));
+    const viewportFrac = Math.min(1, el.clientHeight / Math.max(1, el.scrollHeight));
+    setScrollMetrics((prev) =>
+      prev.frac === frac && prev.viewportFrac === viewportFrac ? prev : { frac, viewportFrac },
     );
-    setScrollMetrics({ frac, viewportFrac });
 
-    const containerTop = el.getBoundingClientRect().top;
     let firstVisibleId: string | null = null;
     const allowAutoMark =
       autoMarkViewed && !mutationsDisabled && Date.now() >= suppressAutoMarkUntilRef.current;
-
     for (const file of visibleStreamFiles) {
-      const node = sectionNodesRef.current.get(file.id);
-      if (!node) continue;
-      const rect = node.getBoundingClientRect();
-      if (rect.bottom > containerTop + 40 && firstVisibleId === null) {
+      const position = positionRef.current.get(file.id);
+      if (!position) continue;
+      const bottom = position.top + position.height;
+      if (bottom > top && position.top < top + el.clientHeight && firstVisibleId === null) {
         firstVisibleId = file.id;
       }
-
-      const effectivelyCollapsed =
-        collapsedCards[file.id] ??
-        (file.viewedStatus === 'viewed' || file.category === 'generated');
-      const hasRenderableTextDiff =
-        file.patchLoaded && !file.isBinary && (file.hunks?.length ?? 0) > 0;
-
       if (
         allowAutoMark &&
-        file.viewedStatus === 'unviewed' &&
-        !effectivelyCollapsed &&
-        hasRenderableTextDiff &&
-        rect.bottom < containerTop - 16
+        bottom < top - 16 &&
+        file.viewedStatus !== 'viewed' &&
+        file.patchLoaded
       ) {
         onAutoMarkViewedFile(file);
       }
     }
-
-    if (firstVisibleId && onActiveFileVisible) {
-      onActiveFileVisible(firstVisibleId);
-    }
+    rememberAnchor(firstVisibleId, top);
+    if (firstVisibleId) onActiveFileVisible?.(firstVisibleId);
   }, [
     streamKey,
     visibleStreamFiles,
     autoMarkViewed,
     mutationsDisabled,
-    collapsedCards,
+    positionRef,
+    rememberAnchor,
     onAutoMarkViewedFile,
     onActiveFileVisible,
   ]);
 
-  const handleStartLoadLazyDiff = useCallback(
-    async (file: DiffFileSummary) => {
-      setLoadingDiffId(file.id);
-      try {
-        await onLoadLazyDiff(file);
-      } finally {
-        setLoadingDiffId(null);
-      }
-    },
-    [onLoadLazyDiff],
-  );
+  const handleStreamScroll = useCallback(() => {
+    if (scrollFrame.current) return;
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = 0;
+      processStreamScroll();
+    });
+  }, [processStreamScroll]);
 
-  const handleRegisterRef = useCallback(
-    (fileId: string, el: HTMLElement | null) => {
-      if (el) sectionNodesRef.current.set(fileId, el);
-      else sectionNodesRef.current.delete(fileId);
-      registerFileRef(fileId, el);
-    },
-    [registerFileRef],
-  );
+  useEffect(() => {
+    if (focusedFileId === null) handleStreamScroll();
+    return () => {
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
+    };
+  }, [focusedFileId, handleStreamScroll, cardWindow.layout]);
 
   const handleRegisterChapterRef = useCallback((chapterId: string, el: HTMLElement | null) => {
     if (el) chapterNodesRef.current.set(chapterId, el);
@@ -465,7 +443,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
 
     return (
       <FileDiffCard
-        key={file.id}
+        key={diffDraftKey(workspaceRoot, scope, file)}
         file={file}
         theme={theme}
         diffOptions={diffOptions}
@@ -475,18 +453,20 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
         guideSummary={guideMeta?.summary}
         guideDrift={guideMeta?.drift}
         fileComments={commentsByFile.get(file.id) ?? []}
-        fileCommentNonce={fileCommentNonces[file.id] ?? 0}
+        draftKey={diffDraftKey(workspaceRoot, scope, file)}
+        reviewVersion={reviewVersion}
+        nearViewport={cardWindow.near.has(file.id)}
+        placeholderHeight={cardWindow.placeholderHeight(file, diffOptions.diffStyle === 'split')}
         flashLineTarget={flashLineTarget}
         cachedContent={fileContentCache[file.id]}
         diffError={diffErrors[file.id]}
-        loadingDiffId={loadingDiffId}
         loadingSideKey={loadingSideKey}
-        registerRef={handleRegisterRef}
+        registerRef={cardWindow.register}
         onToggleCollapse={onToggleCollapse}
         onOpenFocusedTab={onOpenFocusedTab}
         onToggleViewed={onToggleViewed}
         onTriggerFileComment={onTriggerFileComment}
-        onStartLoadLazyDiff={handleStartLoadLazyDiff}
+        onLoadLazyDiff={onLoadLazyDiff}
         onLoadBothSides={onLoadBothSides}
         onCreateComment={onCreateComment}
         onEditComment={onEditComment}
@@ -535,13 +515,15 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
               theme={theme}
               diffOptions={diffOptions}
               fileComments={fileComments}
-              fileCommentNonce={fileCommentNonces[focusedFile.id] ?? 0}
+              key={diffDraftKey(workspaceRoot, scope, focusedFile)}
+              draftKey={diffDraftKey(workspaceRoot, scope, focusedFile)}
+              reviewVersion={reviewVersion}
+              surface="focused"
               flashLineTarget={flashLineTarget}
               cachedContent={fileContentCache[focusedFile.id]}
               diffError={diffErrors[focusedFile.id]}
-              loadingDiffId={loadingDiffId}
               loadingSideKey={loadingSideKey}
-              onStartLoadLazyDiff={handleStartLoadLazyDiff}
+              onLoadLazyDiff={onLoadLazyDiff}
               onLoadBothSides={onLoadBothSides}
               onCreateComment={onCreateComment}
               onEditComment={onEditComment}
@@ -770,6 +752,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
       {showMinimap && (
         <DiffMinimap
           files={visibleStreamFiles}
+          layout={cardWindow.layout}
           activeFileId={activeFileId}
           scrollFraction={scrollMetrics.frac}
           viewportFraction={scrollMetrics.viewportFrac}

@@ -6,7 +6,7 @@ import {
   type WorkspaceListItem,
   type WorkspaceReviewResponse,
 } from '../../shared/types.js';
-import { getFileContent, getRepoDiffSummary, getSingleFileDiff } from '../gitDiff.js';
+import { getFileContent, getSingleFileDiff, getWorkspaceDiffSummaries } from '../gitDiff.js';
 import { collectWorkspaceScanErrors, reconcileGuide } from '../guide.js';
 import { LOOPBACK_HOST, sendError, sendJson } from '../http/security.js';
 import { parseScope } from '../schemas.js';
@@ -75,16 +75,13 @@ export async function handleWorkspaceRoutes(
     ]);
     const isMultiRepo = topology.mode === 'multi-repo';
 
-    const repos = await Promise.all(
-      topology.members.map((member) =>
-        getRepoDiffSummary({
-          member,
-          isMultiRepo,
-          scope,
-          viewedMap: wsState.viewed,
-        }),
-      ),
-    );
+    const repos = await getWorkspaceDiffSummaries({
+      members: topology.members,
+      isMultiRepo,
+      scope,
+      viewedMap: wsState.viewed,
+      guide: storedGuide,
+    });
 
     repos.sort((a, b) => {
       const aHas = a.totalChangedFiles > 0 ? 0 : 1;
@@ -161,8 +158,22 @@ export async function handleWorkspaceRoutes(
       sendError(res, 404, `Repo not found in workspace: ${repoId}`);
       return true;
     }
-    const diff = await getSingleFileDiff({ member, scope, filePath, oldPath });
-    sendJson(res, 200, diff);
+    const controller = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) controller.abort();
+    });
+    try {
+      const diff = await getSingleFileDiff({
+        member,
+        scope,
+        filePath,
+        oldPath,
+        signal: controller.signal,
+      });
+      sendJson(res, 200, diff);
+    } catch (err) {
+      if (!controller.signal.aborted) throw err;
+    }
     return true;
   }
 

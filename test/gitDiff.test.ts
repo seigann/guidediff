@@ -3,9 +3,19 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it } from 'vitest';
-import { getFileContent, getRepoDiffSummary, getSingleFileDiff } from '../src/server/gitDiff.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { computeCanonicalFileFingerprint } from '../src/server/canonicalDiff.js';
+import { diffConcurrency } from '../src/server/diffConcurrency.js';
+import {
+  getFileContent,
+  getRepoDiffSummary,
+  getSingleFileDiff,
+  getWorkspaceDiffSummaries,
+  MAX_EAGER_TOTAL_BYTES,
+  MAX_EAGER_TOTAL_LINES,
+} from '../src/server/gitDiff.js';
 import { makeViewedKey, StateStore } from '../src/server/stateStore.js';
+import type { StoredReviewGuide } from '../src/shared/types.js';
 
 const execFileAsync = promisify(execFile);
 const tempDirs: string[] = [];
@@ -126,7 +136,7 @@ describe('gitDiff engine', () => {
       scope: 'branch',
       filePath: 'pnpm-lock.yaml',
     });
-    expect(lazyDiff.hunks.length).toBeGreaterThan(0);
+    expect(lazyDiff.rawPatch).toContain('@@');
 
     // Fetch full file content for in-page expansion (both new and old base revisions)
     const content = await getFileContent({
@@ -359,5 +369,236 @@ describe('gitDiff engine', () => {
         side: 'new',
       }),
     ).rejects.toThrow(/Invalid path outside repository/);
+  });
+});
+
+const reviewMember = (id: string, checkoutPath: string) => ({
+  id,
+  checkoutPath,
+  displayName: id,
+  relativePath: id,
+});
+
+describe('workspace patch budgets and canonical fingerprints', () => {
+  it('normalizes patch bytes independently of chunk boundaries and terminal newline markers', async () => {
+    const identity = ['src/file.ts', null, 'modified'];
+    const text = 'diff --git a/src/file.ts b/src/file.ts\n';
+    const hunk = '--- a/src/file.ts\n+++ b/src/file.ts\n@@ -1 +1 @@\n';
+    const body = 'x'.repeat(90_000) + ' → changed';
+    const raw = text + 'index first..second 100644\n' + hunk + '-old\n+' + body + '\n';
+    const variant =
+      text +
+      'index third..fourth 100644\n' +
+      hunk +
+      '-old\n+' +
+      body +
+      '\n\\ No newline at end of file\n';
+    async function* chunks(patch: string, size: number) {
+      const bytes = Buffer.from(patch);
+      for (let offset = 0; offset < bytes.length; offset += size)
+        yield bytes.subarray(offset, offset + size);
+    }
+    const eager = await computeCanonicalFileFingerprint(chunks(raw, 811), identity, {
+      patch: true,
+      binary: false,
+      limit: { lines: 100, bytes: 100_000 },
+    });
+    const lazy = await computeCanonicalFileFingerprint(
+      chunks(variant.replace(/\n/g, '\r\n'), 59),
+      identity,
+      { patch: true, binary: false, limit: { lines: 100, bytes: 1000 } },
+    );
+    expect(eager.text).toBe(raw);
+    expect(lazy.text).toBeUndefined();
+    expect(lazy.fingerprint).toBe(eager.fingerprint);
+  });
+
+  it('uses one fingerprint across file sets, eager allocation, CRLF, missing terminal LF, renames and recreations', async () => {
+    const repo = await makeTempDir('guidediff-canonical-');
+    await git(repo, ['init', '-b', 'main']);
+    await fs.writeFile(path.join(repo, 'normal.ts'), 'old\n');
+    await fs.writeFile(path.join(repo, 'from.ts'), 'rename this content\n');
+    await fs.writeFile(path.join(repo, 'recreated.ts'), 'previous\nsecond line\n');
+    await git(repo, ['add', '.']);
+    await git(repo, ['commit', '-m', 'base']);
+    await git(repo, ['mv', 'from.ts', 'to.ts']);
+    await git(repo, ['rm', 'recreated.ts']);
+    await fs.writeFile(path.join(repo, 'recreated.ts'), 'new content');
+    await fs.writeFile(path.join(repo, 'normal.ts'), 'updated');
+    await fs.writeFile(path.join(repo, 'untracked.ts'), 'first\r\nlast');
+    const member = reviewMember('z', repo);
+    const opts = { scope: 'uncommitted' as const, isMultiRepo: true, viewedMap: {} };
+
+    const before = await getRepoDiffSummary({ ...opts, member });
+    expect(before.files).toHaveLength(4);
+    expect(before.files.every((file) => file.patchLoaded)).toBe(true);
+    const recreated = before.files.find((file) => file.path === 'recreated.ts');
+    expect(recreated).toMatchObject({ status: 'modified', additions: 1, deletions: 2 });
+    expect(recreated?.rawPatch).toContain('-previous\n-second line\n+new content');
+    expect(before.files.find((file) => file.path === 'to.ts')?.oldPath).toBe('from.ts');
+
+    await fs.writeFile(path.join(repo, 'normal.ts'), 'updated\r\n');
+    await fs.writeFile(path.join(repo, 'untracked.ts'), 'first\nlast\n');
+    await fs.writeFile(path.join(repo, 'recreated.ts'), 'new content\r\n');
+    const earlier = await makeTempDir('guidediff-earlier-');
+    await git(earlier, ['init', '-b', 'main']);
+    await Promise.all(
+      Array.from({ length: 41 }, (_, i) =>
+        fs.writeFile(path.join(earlier, 'a-' + i + '.ts'), 'export const x = 1;\n'),
+      ),
+    );
+    await fs.writeFile(path.join(earlier, '000-notes.md'), 'Project notes\n');
+    const members = [member, reviewMember('a', earlier)];
+    const [budgetRepo, earlierRepo] = await getWorkspaceDiffSummaries({ ...opts, members });
+    expect(earlierRepo.files.filter((file) => file.patchLoaded)).toHaveLength(40);
+    expect(earlierRepo.files.find((file) => file.path === '000-notes.md')?.lazyReason).toBe(
+      'budget',
+    );
+    expect(budgetRepo.files.every((file) => file.lazyReason === 'budget')).toBe(true);
+    for (const file of before.files) {
+      expect(budgetRepo.files.find((f) => f.id === file.id)?.fingerprint).toBe(file.fingerprint);
+      const detail = await getSingleFileDiff({ member, scope: opts.scope, filePath: file.path });
+      expect(detail.fingerprint).toBe(file.fingerprint);
+      expect(detail.patchLoaded).toBe(true);
+    }
+
+    const guide: StoredReviewGuide = {
+      title: 'Review this first',
+      intent: 'Priority',
+      snapshotDigest: 'prior',
+      updatedAt: new Date().toISOString(),
+      ownerSessionId: null,
+      unplacedFiles: [],
+      sections: [
+        {
+          title: 'First chapter',
+          overview: '',
+          files: [
+            { id: 'missing:path', summary: 'Removed', baseFingerprint: 'old' },
+            { id: 'z:to.ts', summary: 'Rename', baseFingerprint: 'old' },
+          ],
+        },
+      ],
+    };
+    const guided = await getWorkspaceDiffSummaries({ ...opts, members, guide });
+    expect(guided[0].files.filter((file) => file.patchLoaded).map((file) => file.id)).toEqual([
+      'z:to.ts',
+    ]);
+    expect(guided[1].files.filter((file) => file.patchLoaded)).toHaveLength(39);
+  });
+
+  it.each(['bytes', 'lines'] as const)(
+    'accounts for actual patch %s across repositories',
+    async (dimension) => {
+      const members = [];
+      for (const id of ['a', 'b']) {
+        const repo = await makeTempDir('guidediff-budget-');
+        await git(repo, ['init', '-b', 'main']);
+        members.push(reviewMember(id, repo));
+        for (let i = 0; i < 5; i += 1) {
+          const content = dimension === 'bytes' ? 'x'.repeat(220_000) + '\n' : 'x\n'.repeat(850);
+          await fs.writeFile(path.join(repo, 'file' + i + '.ts'), content);
+        }
+      }
+      const scanned = await getWorkspaceDiffSummaries({
+        members,
+        scope: 'uncommitted',
+        isMultiRepo: true,
+        viewedMap: {},
+      });
+      const eager = scanned.flatMap((repo) => repo.files).filter((file) => file.patchLoaded);
+      const max = dimension === 'bytes' ? MAX_EAGER_TOTAL_BYTES : MAX_EAGER_TOTAL_LINES;
+      const cost = (patch: string) =>
+        dimension === 'bytes' ? Buffer.byteLength(patch) : (patch.match(/\n/g)?.length ?? 0);
+      const used = eager.reduce((sum, file) => sum + cost(file.rawPatch!), 0);
+      expect(eager.length).toBeGreaterThan(5);
+      expect(used).toBeLessThanOrEqual(max);
+      const lazy = scanned[1].files.find((file) => file.lazyReason === 'budget')!;
+      const detail = await getSingleFileDiff({
+        member: members[1],
+        scope: 'uncommitted',
+        filePath: lazy.path,
+      });
+      expect(detail.fingerprint).toBe(lazy.fingerprint);
+      expect(used + cost(detail.rawPatch!)).toBeGreaterThan(max);
+    },
+  );
+
+  it('streams a tracked single line past 64 MiB and caps both summary and detail payloads', async () => {
+    const repo = await makeTempDir('guidediff-giant-line-');
+    await git(repo, ['init', '-b', 'main']);
+    await fs.writeFile(path.join(repo, 'huge.ts'), 'export const old = 1;\n');
+    await git(repo, ['add', '.']);
+    await git(repo, ['commit', '-m', 'base']);
+    const disk = await fs.open(path.join(repo, 'huge.ts'), 'w');
+    try {
+      const chunk = Buffer.alloc(1024 * 1024, 'x');
+      for (let i = 0; i < 65; i += 1) await disk.write(chunk);
+    } finally {
+      await disk.close();
+    }
+    const member = reviewMember('huge', repo);
+    const summary = await getRepoDiffSummary({
+      member,
+      scope: 'uncommitted',
+      isMultiRepo: false,
+      viewedMap: {},
+    });
+    expect(summary.error).toBeUndefined();
+    expect(summary.scanErrors).toBeUndefined();
+    expect(summary.files[0]).toMatchObject({
+      patchLoaded: false,
+      lazyReason: 'large',
+      additions: 1,
+    });
+    expect(summary.files[0].rawPatch).toBeUndefined();
+    const detail = await getSingleFileDiff({ member, scope: 'uncommitted', filePath: 'huge.ts' });
+    expect(detail).toMatchObject({
+      fingerprint: summary.files[0].fingerprint,
+      patchLoaded: false,
+      lazyReason: 'large',
+    });
+    expect(detail.rawPatch).toBeUndefined();
+  }, 15_000);
+
+  it('shares six slots across multi-repo scans, lazy disk hashes and concurrent detail requests', async () => {
+    const repo = await makeTempDir('guidediff-concurrency-');
+    await git(repo, ['init', '-b', 'main']);
+    await fs.writeFile(path.join(repo, 'pnpm-lock.yaml'), 'lock data\n');
+    const members = Array.from({ length: 9 }, (_, i) => reviewMember(String(i), repo));
+    const run = diffConcurrency.run.bind(diffConcurrency);
+    let peak = 0;
+    let active = 0;
+    const spy = vi.spyOn(diffConcurrency, 'run').mockImplementation((work) =>
+      run(async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        try {
+          return await work();
+        } finally {
+          active -= 1;
+        }
+      }),
+    );
+    try {
+      const [scanned, ...details] = await Promise.all([
+        getWorkspaceDiffSummaries({
+          members,
+          scope: 'uncommitted',
+          isMultiRepo: true,
+          viewedMap: {},
+        }),
+        ...members.map((member) =>
+          getSingleFileDiff({ member, scope: 'uncommitted', filePath: 'pnpm-lock.yaml' }),
+        ),
+      ]);
+      expect(peak).toBe(6);
+      expect(scanned.every((result) => result.files[0]?.lazyReason === 'generated')).toBe(true);
+      expect(
+        details.every((detail) => detail.fingerprint === scanned[0].files[0].fingerprint),
+      ).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

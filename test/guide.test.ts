@@ -132,7 +132,7 @@ describe('gitDiff fingerprint stability, renames & staged-delete/untracked norma
       filePath: 'pnpm-lock.yaml',
     });
     expect(lockDetail.fingerprint).toBe(lockSummary.fingerprint);
-    expect(lockDetail.hunks.length).toBeGreaterThan(0);
+    expect(lockDetail.rawPatch).toContain('@@');
   });
 
   it('resolves pure renames and rename+modify via oldPath + path', async () => {
