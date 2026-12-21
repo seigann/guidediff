@@ -159,14 +159,18 @@ export function createCommitActions(
   };
 
   const activateWip = () => {
+    const state = get();
+    if (state.commitWipActive && state.scope === 'uncommitted' && state.commitPreview === null) {
+      if (state.error && !state.loading) void state.loadReview(state.wsPath, state.scope);
+      return;
+    }
     abortPreview();
     set({ commitPreview: null, commitListOpen: true, commitWipActive: true });
-    const state = get();
     state.changeScope('uncommitted');
     state.selectStreamMode('all', false);
   };
 
-  const activateCommit = async (commit: CommitSummary, fileId?: string) => {
+  const loadCommit = async (commit: CommitSummary, fileId?: string) => {
     pendingFile = undefined;
     abortPreview();
     const request = new AbortController();
@@ -229,6 +233,12 @@ export function createCommitActions(
     }
   };
 
+  const activateCommit = async (commit: CommitSummary, fileId?: string) => {
+    const current = get().commitPreview;
+    if (fileId === undefined && current?.id === commitId(commit) && current.error === null) return;
+    await loadCommit(commit, fileId);
+  };
+
   const loadList = async (preferredRepo?: string) => {
     const before = get();
     if (!before.wsPath) return;
@@ -259,7 +269,7 @@ export function createCommitActions(
       if (selected && !preferredRepo) {
         const match = commits.find((commit) => commitId(commit) === selected.id);
         if (match) {
-          if (selected.requestSeq === before.commitPreview?.requestSeq) await activateCommit(match);
+          if (selected.requestSeq === before.commitPreview?.requestSeq) await loadCommit(match);
           return;
         }
         const repo = history.repos.find((entry) => entry.repoId === selected.commit.repoId);

@@ -1,3 +1,7 @@
+// @vitest-environment jsdom
+
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   CommitSummary,
@@ -6,6 +10,7 @@ import type {
   WorkspaceReviewResponse,
 } from '../src/shared/types.js';
 import { commitFileId } from '../src/shared/types.js';
+import { CommitTreeList } from '../src/web/components/sidebar/CommitTreeList.js';
 import i18n from '../src/web/i18n.js';
 import { commitTreeRowState, findBranchFile } from '../src/web/store/commitPreview.js';
 import { useReviewStore } from '../src/web/store/reviewStore.js';
@@ -120,10 +125,33 @@ function deferred() {
   return { promise, resolve };
 }
 
+let treeRoot: Root | undefined;
+
+async function renderCommitTree() {
+  const container = document.createElement('div');
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(container);
+  treeRoot = root;
+  await act(async () => {
+    root.render(
+      createElement(CommitTreeList, {
+        topology: review('branch', []).workspace,
+        query: '',
+        onSelectWipFile: vi.fn(),
+      }),
+    );
+  });
+  return container;
+}
+
 beforeEach(() => {
   useReviewStore.getState().resetStore({ wsPath: ws });
 });
-afterEach(() => {
+afterEach(async () => {
+  if (treeRoot) {
+    await act(async () => treeRoot?.unmount());
+    treeRoot = undefined;
+  }
   useReviewStore.getState().resetStore();
   vi.unstubAllGlobals();
 });
@@ -136,6 +164,88 @@ describe('commit preview state', () => {
     expect(commitTreeRowState(true, true, id)).toEqual({ open: true, focusedFileId: id });
     expect(commitTreeRowState(false, undefined, id)).toEqual({ open: false, focusedFileId: null });
     expect(commitTreeRowState(true, undefined, id)).toEqual({ open: true, focusedFileId: id });
+  });
+
+  it('toggles the active commit from either header line without restarting its request', async () => {
+    const pending = deferred();
+    const request = vi.fn(() => pending.promise);
+    vi.stubGlobal('fetch', request);
+    useReviewStore.setState({ commitHistory: history([commit(shaA)]) });
+    const tree = await renderCommitTree();
+    const row = tree.querySelector('.commit-tree-item:last-child')!;
+    const title = row.querySelector<HTMLElement>('.commit-tree-subject')!;
+    const meta = row.querySelector<HTMLElement>('.commit-tree-meta')!;
+
+    await act(async () => meta.click());
+    const loading = useReviewStore.getState().commitPreview;
+    expect(loading).toMatchObject({ commit: { sha: shaA }, detail: null });
+    expect(row.querySelector('.commit-tree-expander')?.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => title.click());
+    expect(useReviewStore.getState().commitPreview).toBe(loading);
+    expect(row.querySelector('.commit-tree-expander')?.getAttribute('aria-expanded')).toBe('false');
+    expect(request).toHaveBeenCalledTimes(1);
+
+    await act(async () => pending.resolve(Response.json(detail(shaA))));
+    const loaded = useReviewStore.getState().commitPreview;
+    expect(loaded?.detail?.sha).toBe(shaA);
+    request.mockClear();
+    await act(async () => meta.click());
+    expect(row.querySelector('.commit-tree-file')).not.toBeNull();
+    await act(async () => title.click());
+    expect(row.querySelector('.commit-tree-file')).toBeNull();
+    expect(useReviewStore.getState().commitPreview).toBe(loaded);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('toggles the active WIP from either header line without resetting the review', async () => {
+    const data = review('uncommitted', [file()]);
+    const request = vi.fn(async () => Response.json(data));
+    vi.stubGlobal('fetch', request);
+    useReviewStore.getState().resetStore({ wsPath: ws, scope: 'uncommitted' });
+    useReviewStore.setState({ review: data, focusedFileId: file().id });
+    const tree = await renderCommitTree();
+    const row = tree.querySelector('.commit-tree-item')!;
+    const before = useReviewStore.getState();
+    expect(row.querySelector('.commit-tree-file')).not.toBeNull();
+
+    await act(async () => row.querySelector<HTMLElement>('.commit-tree-subject')!.click());
+    expect(row.querySelector('.commit-tree-file')).toBeNull();
+    await act(async () => row.querySelector<HTMLElement>('.commit-tree-meta')!.click());
+    expect(row.querySelector('.commit-tree-file')).not.toBeNull();
+    expect(useReviewStore.getState()).toBe(before);
+    expect(request).not.toHaveBeenCalled();
+
+    await act(async () => useReviewStore.setState({ error: 'Review failed' }));
+    await act(async () => row.querySelector<HTMLElement>('.commit-tree-meta')!.click());
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(useReviewStore.getState().error).toBeNull();
+  });
+
+  it('retries a failed commit from its header and still reloads on explicit refresh', async () => {
+    const request = vi.fn(async (url: string) => {
+      if (url.startsWith('/api/commits?')) return Response.json(history([commit(shaA)]));
+      if (url.startsWith('/api/review?')) return Response.json(review('uncommitted', []));
+      return Response.json(detail(shaA));
+    });
+    request.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    vi.stubGlobal('fetch', request);
+    useReviewStore.setState({ commitHistory: history([commit(shaA)]), commitListOpen: true });
+    const tree = await renderCommitTree();
+    const meta = tree.querySelector<HTMLElement>('.commit-tree-item:last-child .commit-tree-meta')!;
+
+    await act(async () => meta.click());
+    expect(useReviewStore.getState().commitPreview?.error).toBe(i18n.t('commits.detailError'));
+    await act(async () => meta.click());
+    expect(useReviewStore.getState().commitPreview).toMatchObject({
+      detail: { sha: shaA },
+      error: null,
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+
+    await act(async () => useReviewStore.getState().refreshCurrent());
+    expect(request.mock.calls.filter(([url]) => url.startsWith('/api/commit-diff?'))).toHaveLength(
+      3,
+    );
   });
 
   it('ignores out-of-order details and file content, preserving the workbench state and caches', async () => {

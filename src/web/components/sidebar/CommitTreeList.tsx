@@ -92,6 +92,7 @@ export function CommitTreeList({
     subtitle?: React.ReactNode,
   ) => {
     const { open, focusedFileId } = commitTreeRowState(active, expanded[id], activeFileId);
+    const toggleExpanded = () => setExpanded((prev) => ({ ...prev, [id]: !(prev[id] ?? active) }));
     return (
       <div className={`commit-tree-item ${active ? 'is-active' : ''}`} key={id}>
         <div className="commit-tree-heading">
@@ -100,7 +101,7 @@ export function CommitTreeList({
             className={`commit-tree-expander ${open ? 'is-open' : ''}`}
             aria-expanded={open}
             aria-label={t(open ? 'commits.collapse' : 'commits.expand', { subject })}
-            onClick={() => setExpanded((prev) => ({ ...prev, [id]: !open }))}
+            onClick={toggleExpanded}
           >
             <ChevronRight size={14} />
           </button>
@@ -110,15 +111,18 @@ export function CommitTreeList({
             aria-current={active ? 'true' : undefined}
             title={subject}
             onClick={() => {
-              setExpanded((prev) => ({ ...prev, [id]: true }));
+              if (active) toggleExpanded();
+              else setExpanded((prev) => ({ ...prev, [id]: true }));
               activate();
             }}
           >
-            <span>{subject}</span>
+            <span className="commit-tree-title-row">
+              <span className="commit-tree-subject">{subject}</span>
+              {active && <span className="commit-tree-dot" aria-hidden="true" />}
+            </span>
+            {subtitle}
           </button>
-          {active && <span className="commit-tree-dot" aria-hidden="true" />}
         </div>
-        {subtitle}
         {open && render(focusedFileId)}
       </div>
     );
@@ -165,14 +169,22 @@ export function CommitTreeList({
           ))}
         </div>
       )}
-      {item('wip', t('commits.wip'), state.commitWipActive, state.activateWip, (focusedFileId) =>
-        renderFiles(
-          wip
-            .filter((file) => repoMatches(file.repoId) && matches(file.path))
-            .map((file) => ({ ...file, repoName: multi ? file.repoName : undefined })),
-          focusedFileId,
-          selectWip,
-        ),
+      {item(
+        'wip',
+        t('commits.wip'),
+        state.commitWipActive,
+        state.activateWip,
+        (focusedFileId) =>
+          renderFiles(
+            wip
+              .filter((file) => repoMatches(file.repoId) && matches(file.path))
+              .map((file) => ({ ...file, repoName: multi ? file.repoName : undefined })),
+            focusedFileId,
+            selectWip,
+          ),
+        <span className="commit-tree-meta">
+          {t('diffCanvas.filesCount', { count: wip.length })}
+        </span>,
       )}
       {commits.map((commit) => {
         const id = commitId(commit);
@@ -210,13 +222,13 @@ export function CommitTreeList({
                 )}
               </>
             ),
-          <div className="commit-tree-meta">
+          <span className="commit-tree-meta">
             <span className="commit-tree-repo-label">{repoName}</span>
             <code>{commit.sha.slice(0, 7)}</code>
             <time title={new Date(commit.committedAtMs).toISOString()}>
               {dateFormat.format(commit.committedAtMs)}
             </time>
-          </div>,
+          </span>,
         );
       })}
       {state.commitListLoading && (

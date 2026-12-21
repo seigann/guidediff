@@ -640,8 +640,6 @@ body.vs-panel-resizing .vs-app * {
 
 .commit-tree-heading {
   display: flex;
-  align-items: center;
-  padding-right: 7px;
 }
 
 .commit-tree-title,
@@ -656,6 +654,7 @@ body.vs-panel-resizing .vs-app * {
 .commit-tree-expander {
   padding: 6px 3px 5px 6px;
   display: flex;
+  align-items: flex-start;
   color: var(--vs-fg-muted);
 }
 
@@ -664,13 +663,32 @@ body.vs-panel-resizing .vs-app * {
 }
 
 .commit-tree-title {
+  display: flex;
+  flex-direction: column;
   flex: 1;
+  width: 100%;
   min-width: 0;
+  gap: 2px;
+  text-align: left;
+  padding: 5px 7px 4px 4px;
+  border-radius: 4px;
+}
+
+.commit-tree-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.commit-tree-subject {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
-  padding: 5px 4px;
+}
+
+.commit-tree-title:hover {
+  background: var(--vs-hover);
 }
 
 .commit-tree-title:hover,
@@ -678,11 +696,12 @@ body.vs-panel-resizing .vs-app * {
   color: var(--vs-fg-bright);
 }
 
-.commit-tree-item.is-active .commit-tree-title {
+.commit-tree-item.is-active .commit-tree-subject {
   font-weight: 600;
 }
 
 .commit-tree-dot {
+  flex: none;
   height: 5px;
   width: 5px;
   border-radius: 50%;
@@ -693,7 +712,6 @@ body.vs-panel-resizing .vs-app * {
   display: flex;
   gap: 5px;
   align-items: center;
-  margin: 0 8px 4px 27px;
   color: var(--vs-fg-dim);
   font-size: 11px;
 }
