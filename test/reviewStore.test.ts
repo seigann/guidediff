@@ -4,6 +4,7 @@ import type {
   ReviewComment,
   WorkspaceReviewResponse,
 } from '../src/shared/types.js';
+import i18n, { SUPPORTED_LOCALES } from '../src/web/i18n.js';
 import {
   diffDraftKey,
   draftRangeKey,
@@ -489,17 +490,30 @@ describe('windowed review diffs', () => {
     expect(isDiffPinned(useDiffDraftStore.getState().files[key])).toBe(true);
   });
 
-  it('rejects /api/file-diff fingerprint mismatches before publishing the patch', async () => {
-    const file = makeFile({ patchLoaded: false, lazyReason: 'budget' });
-    useReviewStore.setState({ review: makeReview([file]) });
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      Response.json({ fingerprint: 'new-fingerprint', rawPatch: 'new patch', patchLoaded: true }),
-    );
-    await useReviewStore.getState().loadLazyDiff(file);
-    const state = useReviewStore.getState();
-    expect(state.review?.repos[0].files[0]).toBe(file);
-    expect(state.diffErrors[file.id]).toMatch(/refresh/);
-  });
+  it.each(SUPPORTED_LOCALES)(
+    'rejects /api/file-diff fingerprint mismatches before publishing the patch in %s',
+    async (locale) => {
+      const previousLanguage = i18n.language;
+      await i18n.changeLanguage(locale);
+      try {
+        const file = makeFile({ patchLoaded: false, lazyReason: 'budget' });
+        useReviewStore.setState({ review: makeReview([file]) });
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+          Response.json({
+            fingerprint: 'new-fingerprint',
+            rawPatch: 'new patch',
+            patchLoaded: true,
+          }),
+        );
+        await useReviewStore.getState().loadLazyDiff(file);
+        const state = useReviewStore.getState();
+        expect(state.review?.repos[0].files[0]).toBe(file);
+        expect(state.diffErrors[file.id]).toBe(i18n.t('app.fileChangedOnDiskToast'));
+      } finally {
+        await i18n.changeLanguage(previousLanguage);
+      }
+    },
+  );
 
   it('automatically loads only budget placeholders and limits outstanding requests to four', async () => {
     for (const reason of ['budget', 'large', 'generated', 'binary', undefined] as const) {
