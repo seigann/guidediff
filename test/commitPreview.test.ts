@@ -6,6 +6,7 @@ import type {
   WorkspaceReviewResponse,
 } from '../src/shared/types.js';
 import { commitFileId } from '../src/shared/types.js';
+import i18n from '../src/web/i18n.js';
 import { commitTreeRowState, findBranchFile } from '../src/web/store/commitPreview.js';
 import { useReviewStore } from '../src/web/store/reviewStore.js';
 
@@ -222,7 +223,9 @@ describe('commit preview state', () => {
         scope: 'uncommitted',
         commitWipActive: true,
       });
-      expect(current.toast?.text).toContain(truncated ? 'window' : 'no longer');
+      expect(current.toast?.text).toBe(
+        i18n.t(truncated ? 'commits.outsideWindow' : 'commits.changedHistory'),
+      );
     },
   );
 
@@ -273,7 +276,7 @@ describe('commit preview state', () => {
       scope: 'branch',
       jumpState: { target: null },
       flashLineTarget: null,
-      toast: { text: expect.stringContaining('no reviewable change') },
+      toast: { text: i18n.t('commits.noBranchFile') },
     });
   });
 });
