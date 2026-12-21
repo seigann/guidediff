@@ -7,7 +7,7 @@ import type { ContextMenuState } from './types.js';
 interface DiffContextMenuProps {
   menu: ContextMenuState;
   menuRef: React.RefObject<HTMLDivElement | null>;
-  onAddComment: (menu: ContextMenuState) => void;
+  onAddComment?: (menu: ContextMenuState) => void;
   onCopyCode: (text: string) => void;
 }
 
@@ -27,30 +27,34 @@ export const DiffContextMenu: React.FC<DiffContextMenuProps> = ({
       style={{ left: menu.x, top: menu.y }}
       data-testid="code-context-menu"
     >
-      <button
-        type="button"
-        className="vs-ctx-item"
-        onClick={() => onAddComment(menu)}
-        data-testid="ctx-add-comment"
-      >
-        <span className="vs-ctx-item-left">
-          <MessageSquare size={13} strokeWidth={1.5} />
-          <span>
-            {menu.hasSelection
-              ? menu.startLine === menu.endLine
-                ? t('diffView.ctxCommentSelection')
-                : t('diffView.ctxCommentLines')
-              : t('diffView.ctxCommentLine')}
-          </span>
-        </span>
-        <span className="vs-ctx-meta">
-          {menu.startLine === menu.endLine
-            ? `L${menu.startLine}`
-            : `L${menu.startLine}–L${menu.endLine}`}
-        </span>
-      </button>
+      {onAddComment && (
+        <>
+          <button
+            type="button"
+            className="vs-ctx-item"
+            onClick={() => onAddComment(menu)}
+            data-testid="ctx-add-comment"
+          >
+            <span className="vs-ctx-item-left">
+              <MessageSquare size={13} strokeWidth={1.5} />
+              <span>
+                {menu.hasSelection
+                  ? menu.startLine === menu.endLine
+                    ? t('diffView.ctxCommentSelection')
+                    : t('diffView.ctxCommentLines')
+                  : t('diffView.ctxCommentLine')}
+              </span>
+            </span>
+            <span className="vs-ctx-meta">
+              {menu.startLine === menu.endLine
+                ? `L${menu.startLine}`
+                : `L${menu.startLine}–L${menu.endLine}`}
+            </span>
+          </button>
 
-      <div className="vs-ctx-sep" />
+          <div className="vs-ctx-sep" />
+        </>
+      )}
 
       <button
         type="button"

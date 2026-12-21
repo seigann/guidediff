@@ -58,6 +58,8 @@ export type { DraftLineSelection, FlashLineTarget } from './types.js';
 
 interface PierreDiffViewProps {
   file: DiffFileSummary;
+  readOnly?: boolean;
+  onPinPreviewExpanded?: (id: string) => void;
   viewMode: FocusedFileViewMode;
   theme: ThemeMode;
   diffOptions: DiffDisplayOptions;
@@ -86,6 +88,8 @@ interface PierreDiffViewProps {
 
 export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   file,
+  readOnly = false,
+  onPinPreviewExpanded,
   viewMode,
   theme,
   diffOptions,
@@ -104,12 +108,14 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   onCopyText,
 }) => {
   const { t } = useTranslation();
-  const draftSelection = useDiffDraftStore((state) => state.files[draftKey]?.selection ?? null);
+  const draftSelection = useDiffDraftStore((state) =>
+    readOnly ? null : (state.files[draftKey]?.selection ?? null),
+  );
   const setDraftSelection = useCallback(
     (selection: DraftLineSelection) => {
-      useDiffDraftStore.getState().select(draftKey, selection);
+      if (!readOnly) useDiffDraftStore.getState().select(draftKey, selection);
     },
-    [draftKey],
+    [draftKey, readOnly],
   );
   const cancelDraft = useCallback(
     (selection: DraftLineSelection) =>
@@ -126,7 +132,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
   const { baseName } = useMemo(() => splitPathParts(file.path), [file.path]);
 
   useEffect(() => {
-    if (viewMode !== 'diff' || !file.patchLoaded || !renderedDiff?.isConnected) return;
+    if (readOnly || viewMode !== 'diff' || !file.patchLoaded || !renderedDiff?.isConnected) return;
     const root = renderedDiff.closest('.vs-editor-scroll, .vs-focused-scroll');
     if (!root) return;
 
@@ -159,7 +165,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [file, renderedDiff, reviewVersion, surface, viewMode]);
+  }, [file, readOnly, renderedDiff, reviewVersion, surface, viewMode]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -376,7 +382,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
 
   const handleRangeCommit = useCallback(
     (range: SelectedLineRange | null) => {
-      if (!range) return;
+      if (readOnly || !range) return;
       const startLine = Math.min(range.start, range.end);
       const endLine = Math.max(range.start, range.end);
       if (startLine <= 0) return;
@@ -387,7 +393,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
         isFileLevel: false,
       });
     },
-    [setDraftSelection],
+    [readOnly, setDraftSelection],
   );
 
   const loadDiffFiles = useCallback(async () => {
@@ -414,7 +420,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
         cacheKey: `${file.id}:new:${file.fingerprint}`,
       },
     };
-  }, [file, onLoadBothSides]);
+  }, [file, onLoadBothSides, readOnly]);
 
   const diffComponentOptions = useMemo<FileDiffOptions<AnnotationPayload, undefined>>(
     () => ({
@@ -431,15 +437,15 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       hunkSeparators: 'line-info',
       expansionLineCount: 25,
       lineHoverHighlight: 'both',
-      enableGutterUtility: true,
-      enableLineSelection: true,
+      enableGutterUtility: !readOnly,
+      enableLineSelection: !readOnly,
       onGutterUtilityClick: handleRangeCommit,
       onLineSelectionEnd: handleRangeCommit,
       loadDiffFiles,
       onPostRender: onDiffPostRender,
       unsafeCSS,
     }),
-    [theme, diffOptions, handleRangeCommit, loadDiffFiles, onDiffPostRender, unsafeCSS],
+    [theme, diffOptions, handleRangeCommit, loadDiffFiles, onDiffPostRender, unsafeCSS, readOnly],
   );
 
   const fileComponentOptions = useMemo<FileOptions<AnnotationPayload, undefined>>(
@@ -450,8 +456,8 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       disableLineNumbers: !diffOptions.showLineNumbers,
       disableFileHeader: true,
       lineHoverHighlight: 'both',
-      enableGutterUtility: true,
-      enableLineSelection: true,
+      enableGutterUtility: !readOnly,
+      enableLineSelection: !readOnly,
       onGutterUtilityClick: (range) => {
         const startLine = Math.min(range.start, range.end);
         const endLine = Math.max(range.start, range.end);
@@ -486,6 +492,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       onFilePostRender,
       unsafeCSS,
       setDraftSelection,
+      readOnly,
     ],
   );
 
@@ -638,16 +645,20 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
     <DiffContextMenu
       menu={ctxMenu}
       menuRef={ctxMenuRef}
-      onAddComment={(target) => {
-        setCtxMenu(null);
-        window.getSelection()?.removeAllRanges();
-        setDraftSelection({
-          side: target.side,
-          startLine: target.startLine,
-          endLine: target.endLine,
-          isFileLevel: false,
-        });
-      }}
+      onAddComment={
+        readOnly
+          ? undefined
+          : (target) => {
+              setCtxMenu(null);
+              window.getSelection()?.removeAllRanges();
+              setDraftSelection({
+                side: target.side,
+                startLine: target.startLine,
+                endLine: target.endLine,
+                isFileLevel: false,
+              });
+            }
+      }
       onCopyCode={(txt) => {
         setCtxMenu(null);
         if (txt) onCopyText?.(txt);
@@ -671,7 +682,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
         </>
       );
     }
-    if (!text) {
+    if (text == null || (!readOnly && !text)) {
       return (
         <>
           {fileThreadsBlock}
@@ -742,8 +753,10 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
                   node instanceof Element &&
                   node.matches('[data-expand-button], [data-unmodified-lines]'),
               )
-          )
-            useDiffDraftStore.getState().pinExpanded(draftKey);
+          ) {
+            if (readOnly) onPinPreviewExpanded?.(file.id);
+            else useDiffDraftStore.getState().pinExpanded(draftKey);
+          }
         }}
         onPointerDownCapture={handleHostPointerDown}
         onContextMenu={handleHostContextMenu}

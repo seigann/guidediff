@@ -6,6 +6,7 @@ import type { DiffFileSummary, FocusedFileViewMode } from '../../shared/types.js
 
 interface FileHeaderBarProps {
   file: DiffFileSummary;
+  readOnly?: boolean;
   mode: 'stream' | 'focused';
   isCollapsed?: boolean;
   isActive?: boolean;
@@ -30,6 +31,7 @@ const STATUS_TAG: Partial<Record<DiffFileSummary['status'], string>> = {
 export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
   file,
   mode,
+  readOnly,
   isCollapsed = false,
   isDrifted = false,
   focusedViewMode = 'diff',
@@ -140,26 +142,30 @@ export const FileHeaderBar: React.FC<FileHeaderBarProps> = ({
           {file.deletions > 0 && <span className="vs-del-txt">−{file.deletions}</span>}
         </span>
 
-        <button
-          type="button"
-          className={`vs-file-cmt-btn ${commentCount > 0 ? 'has-comments' : ''}`}
-          onClick={onAddFileComment}
-          title={t('fileHeader.addFileCommentTitle')}
-          data-testid={`file-comment-btn-${file.id}`}
-        >
-          <MessageSquare size={12.5} strokeWidth={1.45} />
-          {commentCount > 0 && <span>{commentCount}</span>}
-        </button>
+        {!readOnly && (
+          <>
+            <button
+              type="button"
+              className={`vs-file-cmt-btn ${commentCount > 0 ? 'has-comments' : ''}`}
+              onClick={onAddFileComment}
+              title={t('fileHeader.addFileCommentTitle')}
+              data-testid={`file-comment-btn-${file.id}`}
+            >
+              <MessageSquare size={12.5} strokeWidth={1.45} />
+              {commentCount > 0 && <span>{commentCount}</span>}
+            </button>
 
-        <button
-          type="button"
-          className={`vs-check-btn ${isViewed ? 'checked' : ''}`}
-          onClick={onToggleViewed}
-          title={isViewed ? t('fileHeader.unmarkViewedTitle') : t('fileHeader.markViewedTitle')}
-          data-testid={`header-viewed-${file.id}`}
-        >
-          {isViewed ? t('fileHeader.viewedLabel') : t('fileHeader.markViewedLabel')}
-        </button>
+            <button
+              type="button"
+              className={`vs-check-btn ${isViewed ? 'checked' : ''}`}
+              onClick={onToggleViewed}
+              title={isViewed ? t('fileHeader.unmarkViewedTitle') : t('fileHeader.markViewedTitle')}
+              data-testid={`header-viewed-${file.id}`}
+            >
+              {isViewed ? t('fileHeader.viewedLabel') : t('fileHeader.markViewedLabel')}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

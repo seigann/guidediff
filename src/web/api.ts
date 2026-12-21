@@ -3,6 +3,8 @@ import type {
   CommentAction,
   CommentBatchAction,
   CommentSide,
+  CommitDiffResponse,
+  CommitFileContentResponse,
   DeliverRequest,
   DeliverResponse,
   DiffScope,
@@ -12,6 +14,7 @@ import type {
   GuideRequestResponse,
   OrcaTargetsResponse,
   ReviewComment,
+  WorkspaceCommitsResponse,
   WorkspaceListItem,
   WorkspaceReviewResponse,
 } from '../shared/types.js';
@@ -33,9 +36,11 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const data = (await res.json().catch(() => ({}))) as { error?: string; reason?: string } & T;
   if (!res.ok) {
-    throw new ApiError(res.status, data.error || `Request failed (${res.status})`);
+    throw Object.assign(new ApiError(res.status, data.error || `Request failed (${res.status})`), {
+      reason: data.reason,
+    });
   }
   return data;
 }
@@ -50,9 +55,10 @@ export function fetchWorkspaces(): Promise<{
 export function fetchWorkspaceReview(
   ws: string,
   scope: DiffScope,
+  signal?: AbortSignal,
 ): Promise<WorkspaceReviewResponse> {
   const q = new URLSearchParams({ ws, scope });
-  return apiFetch(`/api/review?${q.toString()}`);
+  return apiFetch(`/api/review?${q.toString()}`, { signal });
 }
 
 export function fetchFileDiff(
@@ -203,4 +209,44 @@ export function fetchCodeSearch(
   if (fileId !== undefined) query.set('fileId', fileId);
   if (limit !== undefined) query.set('limit', String(limit));
   return apiFetch('/api/search?' + query, { signal });
+}
+
+export function fetchWorkspaceCommits(ws: string, signal: AbortSignal) {
+  return apiFetch<WorkspaceCommitsResponse>(`/api/commits?${new URLSearchParams({ ws })}`, {
+    signal,
+  });
+}
+
+export function fetchCommitDiff(ws: string, repoId: string, sha: string, signal: AbortSignal) {
+  return apiFetch<CommitDiffResponse>(
+    `/api/commit-diff?${new URLSearchParams({ ws, repoId, sha })}`,
+    { signal },
+  );
+}
+
+export function fetchCommitFileDiff(
+  ws: string,
+  repoId: string,
+  sha: string,
+  path: string,
+  signal: AbortSignal,
+) {
+  return apiFetch<FileDiffResponse>(
+    `/api/commit-file-diff?${new URLSearchParams({ ws, repoId, sha, path })}`,
+    { signal },
+  );
+}
+
+export function fetchCommitFileContent(
+  ws: string,
+  repoId: string,
+  sha: string,
+  path: string,
+  side: CommentSide,
+  signal: AbortSignal,
+) {
+  return apiFetch<CommitFileContentResponse>(
+    `/api/commit-file-content?${new URLSearchParams({ ws, repoId, sha, path, side })}`,
+    { signal },
+  );
 }

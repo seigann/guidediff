@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { DiffScope } from '../shared/types.js';
+import { COMMIT_OID } from './commits.js';
 import { HttpError } from './http/security.js';
 
 const nonEmptyTrimmedString = (field: string) =>
@@ -158,3 +159,10 @@ export const searchQuerySchema = z.strictObject({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
 });
+
+export const commitQuerySchema = z.object({
+  repoId: nonEmptyRawString('repoId'),
+  sha: z.string().regex(COMMIT_OID, 'Expected a full lowercase commit OID'),
+});
+export const commitFileQuerySchema = commitQuerySchema.extend({ path: nonEmptyRawString('path') });
+export const commitContentQuerySchema = commitFileQuerySchema.extend({ side: commentSideSchema });

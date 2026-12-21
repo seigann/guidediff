@@ -28,6 +28,9 @@ const LAZY_REASON_KEY = {
 
 export interface FileDiffBodyProps {
   file: DiffFileSummary;
+  readOnly?: boolean;
+  onPinPreviewExpanded?: (id: string) => void;
+  contentError?: string;
   viewMode: FocusedFileViewMode;
   theme: ThemeMode;
   diffOptions: DiffDisplayOptions;
@@ -62,6 +65,9 @@ export interface FileDiffBodyProps {
 export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
   file,
   viewMode,
+  readOnly,
+  onPinPreviewExpanded,
+  contentError,
   theme,
   diffOptions,
   fileComments,
@@ -135,6 +141,19 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
     </div>
   );
 
+  if (
+    viewMode !== 'diff' &&
+    contentError &&
+    !loadingSideKey &&
+    (viewMode === 'current' ? cachedContent?.newText : cachedContent?.oldText) == null
+  ) {
+    return (
+      <div className="diff-placeholder mono-error" role="alert">
+        {contentError}
+      </div>
+    );
+  }
+
   if (viewMode === 'diff' && !file.patchLoaded) {
     const lazyKey =
       file.lazyReason && file.lazyReason in LAZY_REASON_KEY
@@ -182,6 +201,8 @@ export const FileDiffBody: React.FC<FileDiffBodyProps> = ({
   return (
     <PierreDiffView
       file={file}
+      readOnly={readOnly}
+      onPinPreviewExpanded={onPinPreviewExpanded}
       viewMode={viewMode}
       theme={theme}
       diffOptions={diffOptions}
@@ -206,6 +227,7 @@ export interface FileDiffCardProps extends Omit<FileDiffBodyProps, 'viewMode'> {
   isCollapsed: boolean;
   nearViewport: boolean;
   placeholderHeight: number;
+  previewPinned?: boolean;
   isActive: boolean;
   mutationsDisabled: boolean;
   guideSummary?: string;
@@ -222,6 +244,7 @@ export const FileDiffCard: React.FC<FileDiffCardProps> = ({
   isCollapsed,
   nearViewport,
   placeholderHeight,
+  previewPinned,
   isActive,
   mutationsDisabled,
   guideSummary,
@@ -236,7 +259,10 @@ export const FileDiffCard: React.FC<FileDiffCardProps> = ({
   ...bodyProps
 }) => {
   const isViewed = file.viewedStatus === 'viewed';
-  const pinned = useDiffDraftStore((state) => isDiffPinned(state.files[draftKey]));
+  const workspacePinned = useDiffDraftStore(
+    (state) => !bodyProps.readOnly && isDiffPinned(state.files[draftKey]),
+  );
+  const pinned = bodyProps.readOnly ? previewPinned && !isCollapsed : workspacePinned;
   const setRef = useCallback(
     (node: HTMLElement | null) => registerRef(file.id, node),
     [registerRef, file.id],
@@ -252,6 +278,7 @@ export const FileDiffCard: React.FC<FileDiffCardProps> = ({
     >
       <FileHeaderBar
         file={file}
+        readOnly={bodyProps.readOnly}
         mode="stream"
         isCollapsed={isCollapsed}
         isActive={isActive}

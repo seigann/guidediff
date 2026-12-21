@@ -37,6 +37,7 @@ interface TopBarProps {
   sidebarOpen: boolean;
   rightDrawerOpen: boolean;
   onlyUnviewed: boolean;
+  readOnly?: boolean;
   allCollapsed: boolean;
   totalComments: number;
   unsentCount: number;
@@ -72,6 +73,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   sidebarOpen,
   rightDrawerOpen,
   onlyUnviewed,
+  readOnly,
   allCollapsed,
   totalComments,
   unsentCount,
@@ -196,6 +198,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             className={`vs-icon-btn ${onlyUnviewed ? 'active' : ''}`}
             onClick={onToggleOnlyUnviewed}
+            disabled={readOnly}
             title={onlyUnviewed ? t('topbar.showAllFilesTitle') : t('topbar.hideViewedFilesTitle')}
             aria-label={
               onlyUnviewed ? t('topbar.showAllFilesTitle') : t('topbar.hideViewedFilesTitle')

@@ -32,8 +32,8 @@ const BASE_REF_CANDIDATES = [
   'master',
 ];
 
-const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-const LARGE_DIFF_LINE_THRESHOLD = 1000;
+export const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+export const LARGE_DIFF_LINE_THRESHOLD = 1000;
 const MAX_EAGER_GUIDE_CHAPTERS = 3;
 const SOURCE_EXTENSION =
   /\.(?:[cm]?[jt]sx?|vue|svelte|astro|css|scss|sass|less|html|py|rb|go|rs|swift|kt|java|scala|cs|c|cc|cpp|h|hpp|m|mm|php|sh|bash|zsh|ps1|lua|r|sql)$/i;
@@ -44,7 +44,7 @@ export const MAX_FILE_CONTENT_LINES = 20000;
 export const MAX_EAGER_FILES = 40;
 export const MAX_EAGER_TOTAL_LINES = 6000;
 export const MAX_EAGER_TOTAL_BYTES = 1_500_000;
-const MAX_DETAIL_PATCH = { bytes: 2 * 1024 * 1024, lines: 20_000 };
+export const MAX_DETAIL_PATCH = { bytes: 2 * 1024 * 1024, lines: 20_000 };
 
 const gitEnv = () => ({ ...process.env, GIT_OPTIONAL_LOCKS: '0' });
 const gitArgs = (repoPath: string, args: string[]) => [
@@ -104,15 +104,20 @@ export async function withGitOutput<T>(
   args: string[],
   read: (stdout: AsyncIterable<Buffer>) => Promise<T>,
   signal?: AbortSignal,
+  objectsOnly = false,
 ) {
   return diffConcurrency.run(async () => {
     signal?.throwIfAborted();
-    const child = spawn('git', gitArgs(repoPath, args), {
-      env: gitEnv(),
-      stdio: ['ignore', 'pipe', 'pipe'],
-      signal,
-      killSignal: 'SIGKILL',
-    });
+    const child = spawn(
+      'git',
+      gitArgs(repoPath, objectsOnly ? ['--no-replace-objects', ...args] : args),
+      {
+        env: objectsOnly ? { ...gitEnv(), GIT_NO_LAZY_FETCH: '1' } : gitEnv(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+        signal,
+        killSignal: 'SIGKILL',
+      },
+    );
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => {
       if (stderr.length < 4096) stderr += chunk.toString('utf8').slice(0, 4096 - stderr.length);
@@ -171,9 +176,9 @@ export async function resolveBaseRef(
   repoPath: string,
   currentBranch: string,
   signal?: AbortSignal,
+  read = (args: string[]) => tryRunGit(repoPath, args, signal),
 ): Promise<ResolvedBaseRef> {
-  const run = (args: string[]) => tryRunGit(repoPath, args, signal);
-  const headOut = await run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const headOut = await read(['rev-parse', '--verify', '--quiet', 'HEAD']);
   const headSha = headOut?.trim() || null;
   if (!headSha) {
     return { baseRef: null, mergeBase: null, headSha: null, mergedIntoBase: false };
@@ -182,10 +187,10 @@ export async function resolveBaseRef(
   for (const ref of BASE_REF_CANDIDATES) {
     // If we are literally on local `release`/`main`/`master`, prefer `origin/<branch>` first
     // (which comes earlier in BASE_REF_CANDIDATES anyway).
-    const refShaOut = await run(['rev-parse', '--verify', '--quiet', ref]);
+    const refShaOut = await read(['rev-parse', '--verify', '--quiet', ref]);
     if (!refShaOut) continue;
 
-    const mbOut = await run(['merge-base', 'HEAD', ref]);
+    const mbOut = await read(['merge-base', headSha, refShaOut.trim()]);
     const mb = mbOut?.trim();
     if (!mb) continue;
 
@@ -196,23 +201,24 @@ export async function resolveBaseRef(
     // mb === headSha means HEAD is an ancestor of `ref`.
     // Check whether HEAD lies on `ref`'s first-parent mainline (truly 0 commits on branch)
     // OR whether the feature branch was already merged into `ref` via a merge commit!
-    if (ref !== currentBranch) {
-      const firstParentsOut = await run(['rev-list', '--first-parent', '-n', '300', ref]);
-      const firstParents = new Set(
-        (firstParentsOut || '')
-          .split('\n')
-          .map((s) => s.trim())
-          .filter(Boolean),
-      );
-
-      if (!firstParents.has(headSha)) {
+    const refOid = refShaOut.trim();
+    if (ref !== currentBranch && refOid !== headSha) {
+      const branchRange = `${headSha}..${refOid}`;
+      const firstParentTail = (await read(['rev-list', '--first-parent', branchRange]))
+        ?.trimEnd()
+        .split('\n')
+        .at(-1);
+      const firstParentBase = firstParentTail
+        ? (await read(['rev-parse', '--verify', '--quiet', `${firstParentTail}^1`]))?.trim()
+        : undefined;
+      if (firstParentBase !== headSha) {
         // Branch was already merged into remote base `ref`!
         // 1. Check local counterpart (e.g. `release` when `ref` is `origin/release`)
         if (ref.startsWith('origin/')) {
           const localCounterpart = ref.slice('origin/'.length);
-          const localExists = await run(['rev-parse', '--verify', '--quiet', localCounterpart]);
+          const localExists = await read(['rev-parse', '--verify', '--quiet', localCounterpart]);
           if (localExists) {
-            const localMb = (await run(['merge-base', 'HEAD', localCounterpart]))?.trim();
+            const localMb = (await read(['merge-base', headSha, localExists.trim()]))?.trim();
             if (localMb && localMb !== headSha) {
               return {
                 baseRef: localCounterpart,
@@ -225,12 +231,12 @@ export async function resolveBaseRef(
         }
 
         // 2. Fallback: find the first-parent merge commit on `ref` that merged HEAD
-        const mergeChainOut = await run([
+        const mergeChainOut = await read([
           'rev-list',
           '--ancestry-path',
           '--merges',
           '--first-parent',
-          `HEAD..${ref}`,
+          branchRange,
         ]);
         const mergeCommits = (mergeChainOut || '')
           .split('\n')
@@ -238,7 +244,7 @@ export async function resolveBaseRef(
           .filter(Boolean);
         const earliestMerge = mergeCommits[mergeCommits.length - 1];
         if (earliestMerge) {
-          const forkMb = (await run(['merge-base', 'HEAD', `${earliestMerge}^1`]))?.trim();
+          const forkMb = (await read(['merge-base', headSha, `${earliestMerge}^1`]))?.trim();
           if (forkMb && forkMb !== headSha) {
             return {
               baseRef: ref,
@@ -314,7 +320,7 @@ function parseNameStatusZ(
   return map;
 }
 
-function parseNumstatZ(
+export function parseNumstatZ(
   raw: string,
   statusMap: Map<string, { status: FileChangeStatus; oldPath?: string }>,
 ): GitFileStat[] {
@@ -383,7 +389,7 @@ function categorySortOrder(cat: FileCategory): number {
   return 2;
 }
 
-function isBinaryBuffer(buf: Buffer): boolean {
+export function isBinaryBuffer(buf: Buffer): boolean {
   const len = Math.min(buf.length, 8192);
   for (let i = 0; i < len; i += 1) {
     if (buf[i] === 0) return true;
@@ -465,18 +471,20 @@ export async function getDiffTargetForScope(
   scope: DiffScope,
   currentBranch: string,
   signal?: AbortSignal,
+  read = (args: string[]) => tryRunGit(repoPath, args, signal),
 ): Promise<{
+  headOid: string | null;
   diffTarget: string;
   baseRef: string | null;
   mergeBase: string | null;
   mergedIntoBase: boolean;
   committedCount: number;
 }> {
-  const run = (args: string[]) => tryRunGit(repoPath, args, signal);
   if (scope === 'branch') {
-    const resolved = await resolveBaseRef(repoPath, currentBranch, signal);
+    const resolved = await resolveBaseRef(repoPath, currentBranch, signal, read);
     if (!resolved.headSha) {
       return {
+        headOid: null,
         diffTarget: EMPTY_TREE_SHA,
         baseRef: null,
         mergeBase: null,
@@ -487,10 +495,16 @@ export async function getDiffTargetForScope(
     const diffTarget = resolved.mergeBase || resolved.headSha;
     let committedCount = 0;
     if (resolved.mergeBase && resolved.mergeBase !== resolved.headSha) {
-      const cntOut = await run(['rev-list', '--count', `${resolved.mergeBase}..HEAD`]);
+      const cntOut = await read([
+        'rev-list',
+        '--first-parent',
+        '--count',
+        `${resolved.mergeBase}..${resolved.headSha}`,
+      ]);
       committedCount = Number.parseInt((cntOut || '0').trim(), 10) || 0;
     }
     return {
+      headOid: resolved.headSha,
       diffTarget,
       baseRef: resolved.baseRef,
       mergeBase: resolved.mergeBase,
@@ -500,9 +514,10 @@ export async function getDiffTargetForScope(
   }
 
   // scope === 'uncommitted'
-  const headOut = await run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const headOut = await read(['rev-parse', '--verify', '--quiet', 'HEAD']);
   const headSha = headOut?.trim() || null;
   return {
+    headOid: headSha,
     diffTarget: headSha ?? EMPTY_TREE_SHA,
     baseRef: 'HEAD',
     mergeBase: headSha,

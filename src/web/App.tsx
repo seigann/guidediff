@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { getUnsentComments } from '../shared/commentFormat.js';
-import type { DiffFileSummary } from '../shared/types.js';
+import type { DiffFileSummary, RepoDiffSummary } from '../shared/types.js';
 import { DiffCanvas } from './components/DiffCanvas.js';
 import type { FlashLineTarget } from './components/diff/types.js';
 import { PanelResizeHandle } from './components/PanelResizeHandle.js';
@@ -36,6 +36,21 @@ export const App: React.FC = () => {
 
   const store = useReviewStore(
     useShallow((state) => ({
+      commitPreview: state.commitPreview,
+      commitListOpen: state.commitListOpen,
+      commitWipActive: state.commitWipActive,
+      commitHistory: state.commitHistory,
+      commitListError: state.commitListError,
+      commitListLoading: state.commitListLoading,
+      enterCommits: state.enterCommits,
+      exitCommits: state.exitCommits,
+      jumpFromCommit: state.jumpFromCommit,
+      selectCommitFile: state.selectCommitFile,
+      updateCommitPreview: state.updateCommitPreview,
+      refreshCurrent: state.refreshCurrent,
+      loadCommitFileDiff: state.loadCommitFileDiff,
+      loadCommitFileContent: state.loadCommitFileContent,
+      loadCommitBothSides: state.loadCommitBothSides,
       activeChapterId: state.activeChapterId,
       activeFileId: state.activeFileId,
       changeScope: state.changeScope,
@@ -94,6 +109,8 @@ export const App: React.FC = () => {
       wsPath: state.wsPath,
     })),
   );
+  const preview = store.commitPreview;
+  const readOnly = preview !== null;
   const canvasContainerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -105,6 +122,17 @@ export const App: React.FC = () => {
       void useReviewStore.getState().loadReview(store.wsPath, store.scope);
     }
   }, [store.wsPath, store.scope]);
+
+  const needsCommitList =
+    store.commitListOpen &&
+    !store.commitHistory &&
+    !store.commitListLoading &&
+    !store.commitListError &&
+    store.review !== null &&
+    store.review.workspaceRoot === store.wsPath;
+  useEffect(() => {
+    if (needsCommitList) void useReviewStore.getState().enterCommits();
+  }, [needsCommitList]);
 
   const effectiveWs = selectEffectiveWs(store);
   const mutationsDisabled = selectMutationsDisabled(store);
@@ -122,7 +150,7 @@ export const App: React.FC = () => {
     return idx >= 0 ? idx : 0;
   }, [navigableGuideChapterIds, store.activeChapterId]);
 
-  const orderedVisibleFiles = useMemo(
+  const workspaceVisibleFiles = useMemo(
     () =>
       selectOrderedVisibleFiles({
         review: store.review,
@@ -146,13 +174,99 @@ export const App: React.FC = () => {
     ],
   );
 
-  const allCollapsed = useMemo(() => {
-    if (orderedVisibleFiles.length === 0) return false;
-    return orderedVisibleFiles.every((f) => {
-      const defaultCol = f.viewedStatus === 'viewed' || f.category === 'generated';
-      return store.collapsedCards[f.id] ?? defaultCol;
+  const commitFiles = preview?.detail?.files;
+  const noSelection = store.commitListOpen && !store.commitWipActive && !preview;
+  const orderedVisibleFiles = preview
+    ? (commitFiles ?? [])
+    : noSelection
+      ? []
+      : workspaceVisibleFiles;
+  const canvasFileById = useMemo(
+    () => (commitFiles ? selectFileById(commitFiles) : fileById),
+    [commitFiles, fileById],
+  );
+  const collapsedCards = preview?.collapsedCards ?? store.collapsedCards;
+  const activeFileId = preview ? preview.activeFileId : store.activeFileId;
+  const focusedFileId = preview ? preview.focusedFileId : store.focusedFileId;
+  const allCollapsed =
+    orderedVisibleFiles.length > 0 &&
+    orderedVisibleFiles.every(
+      (file) =>
+        collapsedCards[file.id] ??
+        (file.viewedStatus === 'viewed' || file.category === 'generated'),
+    );
+
+  const previewRepos = useMemo<RepoDiffSummary[]>(() => {
+    if (!commitFiles?.length) return [];
+    const file = commitFiles[0];
+    return [
+      {
+        id: file.repoId,
+        displayName: file.repoName,
+        checkoutPath: '',
+        relativePath: '',
+        currentBranch: '',
+        baseRef: null,
+        mergeBase: null,
+        committedCount: 0,
+        uncommittedCount: 0,
+        totalChangedFiles: commitFiles.length,
+        additions: 0,
+        deletions: 0,
+        files: commitFiles,
+      },
+    ];
+  }, [commitFiles]);
+
+  const previewHeader = preview && (
+    <div className="commit-preview-header" data-testid="commit-preview">
+      <div className="commit-preview-title">
+        <strong>{preview.commit.subject || t('commits.untitled')}</strong>
+        <span>{preview.commit.repoId}</span>
+        <code title={preview.commit.sha}>{preview.commit.sha.slice(0, 7)}</code>
+      </div>
+      {preview.detail?.body && <div className="commit-preview-body">{preview.detail.body}</div>}
+      <div className="commit-preview-readonly">
+        <span>{t('commits.readOnly')}</span>
+        <button
+          type="button"
+          className="commit-preview-link"
+          disabled={!preview.detail && !preview.error}
+          onClick={() => void store.jumpFromCommit()}
+        >
+          {t('commits.writeComment')}
+        </button>
+      </div>
+    </div>
+  );
+
+  const openCanvasFile = (fileId: string) => {
+    if (preview) store.selectCommitFile(fileId, true);
+    else store.openFocusedTab(fileId, prefs.list.autoMarkViewed);
+  };
+
+  const showBranch = () => {
+    store.exitCommits();
+    store.changeScope('branch');
+    store.selectStreamMode('all', false);
+  };
+
+  const toggleCanvasCollapse = (fileId: string) => {
+    if (!preview) {
+      store.toggleCollapseCard(fileId);
+      return;
+    }
+    store.updateCommitPreview((state) => {
+      const file = canvasFileById.get(fileId);
+      const collapsed = !(state.collapsedCards[fileId] ?? file?.category === 'generated');
+      return {
+        collapsedCards: { ...state.collapsedCards, [fileId]: collapsed },
+        collapseUndoStack: collapsed
+          ? [...state.collapseUndoStack.filter((id) => id !== fileId), fileId]
+          : state.collapseUndoStack,
+      };
     });
-  }, [orderedVisibleFiles, store.collapsedCards]);
+  };
 
   const lifecycle = useCommentLifecycle(mutationsDisabled ? null : store.review, store.scope);
   const unsentComments = useMemo(() => getUnsentComments(lifecycle.active), [lifecycle.active]);
@@ -181,14 +295,26 @@ export const App: React.FC = () => {
   const [findFocus, setFindFocus] = useState(0);
 
   const openSearch = useCallback((focused: boolean) => {
-    if (focused) setFindFocus((previous) => previous + 1);
-    else {
+    if (focused) {
+      const state = useReviewStore.getState();
+      const currentPreview = state.commitPreview;
+      if (currentPreview && !currentPreview.focusedFileId) {
+        if (!currentPreview.activeFileId) return;
+        state.selectCommitFile(currentPreview.activeFileId, true);
+      }
+      setFindFocus((previous) => previous + 1);
+    } else {
       useReviewStore.getState().setSidebarOpen(true);
       setCodeSearchOpen(true);
       setSearchFocus((previous) => previous + 1);
     }
   }, []);
   const setFindTarget = useCallback((target: FlashLineTarget | null) => {
+    const state = useReviewStore.getState();
+    if (state.commitPreview) {
+      state.updateCommitPreview(() => ({ findTarget: target }));
+      return;
+    }
     useReviewStore.setState((state) =>
       target || state.flashLineTarget?.search?.source === 'file'
         ? { flashLineTarget: target }
@@ -200,14 +326,15 @@ export const App: React.FC = () => {
     setFindTarget(null);
   }, [setFindTarget]);
   useEffect(() => {
-    if (!store.focusedFileId) closeFind();
-  }, [store.focusedFileId, closeFind]);
+    if (!focusedFileId) closeFind();
+  }, [focusedFileId, closeFind]);
   const searchTabs = <SearchPanelTabs active={codeSearchOpen} onChange={setCodeSearchOpen} />;
 
   useKeyboardShortcuts({
     orderedVisibleFiles,
-    fileById,
+    fileById: canvasFileById,
     unsentComments,
+    onToggleCollapse: toggleCanvasCollapse,
     autoMarkViewed: prefs.list.autoMarkViewed,
     canvasContainerRef,
     onCopyText: (text) => void copyTextToClipboard(text),
@@ -250,33 +377,54 @@ export const App: React.FC = () => {
           workspaces={store.workspaces}
           currentWsPath={effectiveWs}
           topology={store.review?.workspace}
-          loading={store.loading}
+          loading={store.loading || store.commitListLoading}
           sidebarOpen={store.sidebarOpen}
           rightDrawerOpen={store.rightDrawerOpen}
-          onlyUnviewed={store.onlyUnviewed}
+          onlyUnviewed={!readOnly && store.onlyUnviewed}
+          readOnly={readOnly}
           allCollapsed={allCollapsed}
           totalComments={lifecycle.active.length}
           unsentCount={unsentComments.length}
           orcaAvailable={store.review?.orcaAvailable ?? false}
           theme={prefs.theme}
           diffOptions={prefs.diff}
-          streamMode={store.streamMode}
-          focusedFileId={store.focusedFileId}
-          openFileTabs={store.openFileTabs}
+          streamMode={readOnly ? 'all' : store.streamMode}
+          focusedFileId={focusedFileId}
+          openFileTabs={preview ? (focusedFileId ? [focusedFileId] : []) : store.openFileTabs}
           guideSectionCount={store.review?.guide ? store.review.guide.sections.length : null}
           guideIsStale={store.review?.guide?.isStale}
-          fileById={fileById}
-          onSelectStreamMode={(m) => store.selectStreamMode(m, prefs.list.autoMarkViewed)}
-          onSelectFocusedTab={(id) => store.selectFocusedTab(id, prefs.list.autoMarkViewed)}
-          onCloseFocusedTab={(id) => store.closeFocusedTab(id, prefs.list.autoMarkViewed)}
+          fileById={canvasFileById}
+          onSelectStreamMode={(mode) => {
+            if (preview && mode === 'all') {
+              store.updateCommitPreview(() => ({ focusedFileId: null }));
+              return;
+            }
+            if (mode === 'guide') store.exitCommits();
+            store.selectStreamMode(mode, !readOnly && prefs.list.autoMarkViewed);
+          }}
+          onSelectFocusedTab={(id) => {
+            if (!preview) store.selectFocusedTab(id, prefs.list.autoMarkViewed);
+          }}
+          onCloseFocusedTab={(id) => {
+            if (preview) store.selectCommitFile(id);
+            else store.closeFocusedTab(id, prefs.list.autoMarkViewed);
+          }}
           onToggleSidebar={store.toggleSidebar}
           onToggleOnlyUnviewed={store.toggleOnlyUnviewed}
           onToggleRightDrawer={store.toggleRightDrawer}
           onOpenCodeSearch={() => openSearch(false)}
           onOpenQuickOpen={() => store.setQuickOpenOpen(true)}
           onSelectWorkspace={store.selectWorkspace}
-          onToggleCollapseAll={() => store.toggleCollapseAll(allCollapsed)}
-          onRefresh={() => store.wsPath && void store.loadReview(store.wsPath, store.scope)}
+          onToggleCollapseAll={() => {
+            if (preview)
+              store.updateCommitPreview(() => ({
+                collapsedCards: Object.fromEntries(
+                  orderedVisibleFiles.map((file) => [file.id, !allCollapsed]),
+                ),
+              }));
+            else store.toggleCollapseAll(allCollapsed);
+          }}
+          onRefresh={() => void store.refreshCurrent()}
           onSetTheme={setTheme}
           onUpdateDiffOptions={updateDiff}
         />
@@ -321,6 +469,7 @@ export const App: React.FC = () => {
                   files={store.review.summary.totalFiles}
                   focusNonce={searchFocus}
                   onSelect={(...args) => {
+                    store.exitCommits();
                     closeFind();
                     return revealSearchMatch(...args, prefs.list.autoMarkViewed);
                   }}
@@ -332,7 +481,10 @@ export const App: React.FC = () => {
                   topology={store.review.workspace}
                   repos={store.review.repos}
                   comments={lifecycle.active}
-                  scope={store.scope}
+                  commitsOpen={store.commitListOpen}
+                  onEnterCommits={() => {
+                    if (!store.commitListOpen) void store.enterCommits();
+                  }}
                   streamMode={store.streamMode}
                   guide={store.review.guide}
                   guideReadingMode={prefs.guideReadingMode}
@@ -343,7 +495,7 @@ export const App: React.FC = () => {
                   mutationsDisabled={mutationsDisabled}
                   listOptions={prefs.list}
                   expandedTreeChapters={store.expandedTreeChapters}
-                  onChangeScope={store.changeScope}
+                  onChangeScope={showBranch}
                   onToggleOnlyUnviewed={store.toggleOnlyUnviewed}
                   onUpdateListOptions={updateList}
                   onSelectFile={(id) => store.openFocusedTab(id, prefs.list.autoMarkViewed)}
@@ -365,53 +517,95 @@ export const App: React.FC = () => {
               workspaceRoot={effectiveWs}
               scope={store.review.scope}
               topology={store.review.workspace}
-              repos={store.review.repos}
-              comments={lifecycle.active}
-              guide={store.review.guide}
+              repos={readOnly ? previewRepos : noSelection ? [] : store.review.repos}
+              readOnly={readOnly}
+              previewId={preview?.id}
+              previewHeader={previewHeader}
+              emptyPreviewText={
+                preview
+                  ? (preview.error ??
+                    (preview.detail ? t('commits.noFiles') : t('commits.loading')))
+                  : noSelection
+                    ? t(
+                        store.commitListLoading
+                          ? 'commits.loading'
+                          : store.commitListError
+                            ? 'commits.listError'
+                            : 'commits.empty',
+                      )
+                    : undefined
+              }
+              contentErrors={preview?.contentErrors}
+              onShowCommits={(repoId) => {
+                setCodeSearchOpen(false);
+                useReviewStore.getState().setSidebarOpen(true);
+                void store.enterCommits(repoId);
+              }}
+              comments={readOnly ? [] : lifecycle.active}
+              guide={readOnly ? null : store.review.guide}
               guideReadingMode={prefs.guideReadingMode}
               activeChapterId={store.activeChapterId ?? navigableGuideChapterIds[0] ?? null}
               orcaAvailable={store.review.orcaAvailable}
               cliBin={store.review.cliBin}
               scanErrors={store.review.scanErrors}
-              streamMode={store.streamMode}
-              focusedFileId={store.focusedFileId}
-              activeFileId={store.activeFileId}
-              onlyUnviewed={store.onlyUnviewed}
+              streamMode={readOnly ? 'all' : store.streamMode}
+              focusedFileId={focusedFileId}
+              activeFileId={activeFileId}
+              onlyUnviewed={!readOnly && store.onlyUnviewed}
               mutationsDisabled={mutationsDisabled}
               theme={prefs.theme}
               diffOptions={prefs.diff}
-              autoMarkViewed={prefs.list.autoMarkViewed}
-              collapsedCards={store.collapsedCards}
-              focusedViewModes={store.focusedViewModes}
-              reviewVersion={store.review.generatedAt}
-              fileContentCache={store.fileContentCache}
-              diffErrors={store.diffErrors}
-              jumpNonce={store.jumpState.nonce}
-              jumpTarget={store.jumpState.target}
-              flashLineTarget={store.flashLineTarget}
+              autoMarkViewed={!readOnly && prefs.list.autoMarkViewed}
+              collapsedCards={collapsedCards}
+              focusedViewModes={preview?.focusedViewModes ?? store.focusedViewModes}
+              reviewVersion={preview ? String(preview.requestSeq) : store.review.generatedAt}
+              fileContentCache={preview?.fileContentCache ?? store.fileContentCache}
+              diffErrors={preview?.diffErrors ?? store.diffErrors}
+              jumpNonce={(preview?.jumpState ?? store.jumpState).nonce}
+              jumpTarget={(preview?.jumpState ?? store.jumpState).target}
+              flashLineTarget={preview ? preview.findTarget : store.flashLineTarget}
               findFocus={findFocus}
               onFindTarget={setFindTarget}
               onCloseFind={closeFind}
+              previewPinnedExpanded={preview?.pinnedExpanded}
+              onPinPreviewExpanded={(id) =>
+                store.updateCommitPreview((state) => ({
+                  pinnedExpanded: { ...state.pinnedExpanded, [id]: true },
+                }))
+              }
               canvasContainerRef={canvasContainerRef}
               onChangeGuideReadingMode={setGuideReadingMode}
               onSelectChapter={(id) =>
                 store.selectChapter(id, prefs.guideReadingMode, prefs.list.autoMarkViewed)
               }
-              onToggleCollapse={store.toggleCollapseCard}
-              onOpenFocusedTab={(id) => store.openFocusedTab(id, prefs.list.autoMarkViewed)}
-              onChangeFocusedViewMode={store.setFocusedViewMode}
+              onToggleCollapse={toggleCanvasCollapse}
+              onOpenFocusedTab={openCanvasFile}
+              onChangeFocusedViewMode={(id, mode) => {
+                if (preview)
+                  store.updateCommitPreview((state) => ({
+                    focusedViewModes: { ...state.focusedViewModes, [id]: mode },
+                  }));
+                else store.setFocusedViewMode(id, mode);
+              }}
               onToggleViewed={(f) => void store.toggleViewed(f)}
               onAutoMarkViewedFile={autoMarkViewedFile}
               onTriggerFileComment={store.triggerFileComment}
-              onLoadLazyDiff={store.loadLazyDiff}
-              onLoadFileContentSide={store.loadFileContentSide}
-              onLoadBothSides={store.loadBothSides}
+              onLoadLazyDiff={preview ? store.loadCommitFileDiff : store.loadLazyDiff}
+              onLoadFileContentSide={
+                preview ? store.loadCommitFileContent : store.loadFileContentSide
+              }
+              onLoadBothSides={preview ? store.loadCommitBothSides : store.loadBothSides}
               onCreateComment={store.createLineComment}
               onEditComment={store.editComment}
               onDeleteComment={store.deleteComment}
               onCopyText={(txt) => void copyTextToClipboard(txt)}
-              onRefresh={() => store.wsPath && void store.loadReview(store.wsPath, store.scope)}
-              onActiveFileVisible={store.setActiveFileId}
+              onRefresh={() => void store.refreshCurrent()}
+              onActiveFileVisible={(id) => {
+                if (preview) {
+                  if (id !== preview.activeFileId)
+                    store.updateCommitPreview(() => ({ activeFileId: id }));
+                } else if (id !== store.activeFileId) store.setActiveFileId(id);
+              }}
             />
 
             <RightDrawer
@@ -471,10 +665,10 @@ export const App: React.FC = () => {
         {store.review && (
           <QuickOpenModal
             open={store.quickOpenOpen}
-            files={allFiles}
+            files={readOnly || noSelection ? orderedVisibleFiles : allFiles}
             isMultiRepo={store.review.workspace.mode === 'multi-repo'}
             onClose={() => store.setQuickOpenOpen(false)}
-            onSelectFile={(id) => store.openFocusedTab(id, prefs.list.autoMarkViewed)}
+            onSelectFile={openCanvasFile}
           />
         )}
 

@@ -604,3 +604,63 @@
   color: var(--vs-fg-muted);
   font-size: 11px;
 }
+
+.vs-repo-fold {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vs-repo-commits:hover {
+  color: var(--vs-fg-bright);
+  border-color: currentColor;
+}
+
+.commit-preview-editor {
+  flex-direction: column;
+}
+
+.commit-preview-header {
+  border-bottom: 1px solid var(--vs-border);
+  padding: 12px var(--vs-ed-pad) 8px;
+  background: var(--vs-panel-bg);
+}
+
+.commit-preview-title,
+.commit-preview-readonly {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--vs-fg-muted);
+}
+
+.commit-preview-title strong {
+  color: var(--vs-fg-bright);
+}
+
+.commit-preview-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 8rem;
+  overflow: auto;
+  margin-top: 6px;
+}
+
+.commit-preview-readonly {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.commit-preview-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vs-accent);
+  cursor: pointer;
+  text-decoration: underline;
+}

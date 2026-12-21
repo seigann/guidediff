@@ -31,6 +31,14 @@ import { useCardWindow } from './useCardWindow.js';
 
 interface DiffCanvasProps {
   workspaceRoot: string;
+  readOnly?: boolean;
+  previewId?: string;
+  previewHeader?: React.ReactNode;
+  emptyPreviewText?: string;
+  contentErrors?: Record<string, string>;
+  previewPinnedExpanded?: Record<string, boolean>;
+  onPinPreviewExpanded?: (id: string) => void;
+  onShowCommits?: (repoId: string) => void;
   scope: DiffScope;
   topology: WorkspaceTopology;
   repos: RepoDiffSummary[];
@@ -93,6 +101,14 @@ interface DiffCanvasProps {
 
 export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   workspaceRoot,
+  readOnly,
+  previewId,
+  previewHeader,
+  emptyPreviewText,
+  contentErrors,
+  previewPinnedExpanded,
+  onPinPreviewExpanded,
+  onShowCommits,
   scope,
   topology,
   repos,
@@ -154,8 +170,24 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   const prevStreamKeyRef = useRef<string>('');
   const prevFocusedRef = useRef<string | null>(focusedFileId);
 
-  const streamKey = `${workspaceRoot}::${scope}::${streamMode}::${guideReadingMode}::${activeChapterId ?? ''}`;
+  const streamKey = previewId
+    ? `${workspaceRoot}::commit::${previewId}`
+    : `${workspaceRoot}::${scope}::${streamMode}::${guideReadingMode}::${activeChapterId ?? ''}`;
 
+  const activeRepos = useMemo(
+    () =>
+      repos.filter(
+        (repo) =>
+          repo.totalChangedFiles > 0 ||
+          (!readOnly &&
+            topology.mode === 'multi-repo' &&
+            streamMode === 'all' &&
+            repo.committedCount > 0),
+      ),
+    [repos, readOnly, streamMode, topology.mode],
+  );
+
+  const streamReady = activeRepos.length > 0;
   const layoutKey = JSON.stringify([
     streamKey,
     reviewVersion,
@@ -166,12 +198,15 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     diffOptions.showLineNumbers,
     diffOptions.diffIndicators,
   ]);
-  const cardWindow = useCardWindow(streamScrollRef, layoutKey, streamKey, focusedFileId === null);
+  const cardWindow = useCardWindow(
+    streamScrollRef,
+    layoutKey,
+    streamKey,
+    focusedFileId === null && streamReady,
+  );
   const sectionNodesRef = cardWindow.nodes;
   const { positionRef, rememberAnchor } = cardWindow;
   const scrollFrame = useRef(0);
-
-  const activeRepos = useMemo(() => repos.filter((r) => r.totalChangedFiles > 0), [repos]);
 
   const allFilesById = useMemo(() => {
     const map = new Map<string, DiffFileSummary>();
@@ -276,7 +311,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
 
     const out: DiffFileSummary[] = [];
     for (const r of activeRepos) {
-      if (collapsedRepos[r.id]) continue;
+      if (!readOnly && collapsedRepos[r.id]) continue;
       for (const f of r.files) {
         if (onlyUnviewed && f.viewedStatus === 'viewed') continue;
         out.push(f);
@@ -292,6 +327,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     activeRepos,
     collapsedRepos,
     onlyUnviewed,
+    readOnly,
   ]);
 
   const commentsByFile = useMemo(() => {
@@ -310,6 +346,10 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   }, [workspaceRoot, scope, guide?.snapshotDigest, guide?.updatedAt]);
 
   useEffect(() => {
+    if (!streamReady) {
+      prevStreamKeyRef.current = '';
+      return;
+    }
     const wasFocused = prevFocusedRef.current !== null;
     const isNowStream = focusedFileId === null;
     const streamChanged = prevStreamKeyRef.current !== streamKey;
@@ -327,7 +367,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
         }
       });
     }
-  }, [focusedFileId, streamKey]);
+  }, [focusedFileId, streamKey, streamReady]);
 
   const jumpRepo =
     jumpTarget?.kind === 'file' ? allFilesById.get(jumpTarget.id)?.repoId : undefined;
@@ -362,7 +402,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
           ? chapterNodesRef.current.get(jumpTarget.id)
           : sectionNodesRef.current.get(jumpTarget.id);
       if (!preciseJump) {
-        node?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        node?.scrollIntoView({ behavior: readOnly ? 'instant' : 'smooth', block: 'start' });
         return;
       }
       if (!scroll) return;
@@ -406,6 +446,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     jumpRepo,
     jumpRepoClosed,
     preciseJump,
+    readOnly,
     sectionNodesRef,
     rememberAnchor,
   ]);
@@ -425,11 +466,14 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     if (hasSide) return;
 
     const key = `${focusedFile.id}:${side}`;
+    if (contentErrors?.[key]) return;
     setLoadingSideKey(key);
-    onLoadFileContentSide(focusedFile, side).finally(() => {
-      setLoadingSideKey((cur) => (cur === key ? null : cur));
-    });
-  }, [focusedFile, focusedMode, fileContentCache, onLoadFileContentSide]);
+    void onLoadFileContentSide(focusedFile, side)
+      .catch(() => null)
+      .finally(() => {
+        setLoadingSideKey((cur) => (cur === key ? null : cur));
+      });
+  }, [focusedFile, focusedMode, fileContentCache, onLoadFileContentSide, contentErrors]);
 
   const processStreamScroll = useCallback(() => {
     const el = streamScrollRef.current;
@@ -463,7 +507,8 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
       }
     }
     rememberAnchor(firstVisibleId, top);
-    if (firstVisibleId) onActiveFileVisible?.(firstVisibleId);
+    if (firstVisibleId && (!readOnly || Date.now() >= suppressAutoMarkUntilRef.current))
+      onActiveFileVisible?.(firstVisibleId);
   }, [
     streamKey,
     visibleStreamFiles,
@@ -473,6 +518,7 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     rememberAnchor,
     onAutoMarkViewedFile,
     onActiveFileVisible,
+    readOnly,
   ]);
 
   const handleStreamScroll = useCallback(() => {
@@ -513,6 +559,9 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
       <FileDiffCard
         key={diffDraftKey(workspaceRoot, scope, file)}
         file={file}
+        readOnly={readOnly}
+        previewPinned={previewPinnedExpanded?.[file.id]}
+        onPinPreviewExpanded={onPinPreviewExpanded}
         theme={theme}
         diffOptions={diffOptions}
         isCollapsed={isCollapsed}
@@ -546,10 +595,14 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
 
   if (activeRepos.length === 0) {
     return (
-      <main className="vs-editor" ref={canvasContainerRef as React.RefObject<HTMLElement>}>
+      <main
+        className={`vs-editor ${readOnly ? 'commit-preview-editor' : ''}`}
+        ref={canvasContainerRef as React.RefObject<HTMLElement>}
+      >
+        {previewHeader}
         <div className="empty-state">
-          <h3>{t('diffCanvas.noChangesTitle')}</h3>
-          <p>{t('diffCanvas.noChangesHint')}</p>
+          <h3>{emptyPreviewText ?? t('diffCanvas.noChangesTitle')}</h3>
+          {!emptyPreviewText && <p>{t('diffCanvas.noChangesHint')}</p>}
         </div>
       </main>
     );
@@ -559,13 +612,15 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     const fileComments = commentsByFile.get(focusedFile.id) ?? [];
     return (
       <main
-        className="vs-editor vs-editor-focused"
+        className={`vs-editor vs-editor-focused ${readOnly ? 'commit-preview-editor' : ''}`}
         data-testid="focused-file-pane"
         ref={canvasContainerRef as React.RefObject<HTMLElement>}
       >
+        {previewHeader}
         <div className="vs-focused-scroll">
           <FileHeaderBar
             file={focusedFile}
+            readOnly={readOnly}
             mode="focused"
             isActive
             focusedViewMode={focusedMode}
@@ -590,6 +645,11 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
           <div className="vs-diff-area">
             <FileDiffBody
               file={focusedFile}
+              readOnly={readOnly}
+              onPinPreviewExpanded={onPinPreviewExpanded}
+              contentError={
+                contentErrors?.[`${focusedFile.id}:${focusedMode === 'original' ? 'old' : 'new'}`]
+              }
               viewMode={focusedMode}
               theme={theme}
               diffOptions={diffOptions}
@@ -752,37 +812,58 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
 
   return (
     <main
-      className="vs-editor vs-editor-all"
+      className={`vs-editor vs-editor-all ${readOnly ? 'commit-preview-editor' : ''}`}
       data-testid="all-changes-pane"
       ref={canvasContainerRef as React.RefObject<HTMLElement>}
     >
+      {previewHeader}
       <div
         ref={streamScrollRef}
         className="vs-editor-scroll vs-all-scroll"
         onScroll={handleStreamScroll}
+        onWheel={
+          readOnly
+            ? () => {
+                suppressAutoMarkUntilRef.current = 0;
+              }
+            : undefined
+        }
+        onPointerDown={
+          readOnly
+            ? (event) => {
+                const node = (event.target as Element).closest('.vs-file-sec');
+                if (!node) return;
+                const file = visibleStreamFiles.find(
+                  (entry) => sectionNodesRef.current.get(entry.id) === node,
+                );
+                if (file) onActiveFileVisible?.(file.id);
+              }
+            : undefined
+        }
       >
         {activeRepos.map((repo) => {
           const visibleFiles = onlyUnviewed
             ? repo.files.filter((f) => f.viewedStatus !== 'viewed')
             : repo.files;
-          if (visibleFiles.length === 0) return null;
-          const repoCollapsed = Boolean(collapsedRepos[repo.id]);
+          if (
+            visibleFiles.length === 0 &&
+            (repo.totalChangedFiles > 0 || repo.committedCount === 0)
+          )
+            return null;
+          const repoCollapsed = !readOnly && Boolean(collapsedRepos[repo.id]);
 
           return (
             <section key={repo.id} className="vs-repo-stream-group">
-              {topology.mode === 'multi-repo' && (
-                <button
-                  type="button"
-                  className="vs-repo-banner"
-                  onClick={() =>
-                    setCollapsedRepos((prev) => ({
-                      ...prev,
-                      [repo.id]: !prev[repo.id],
-                    }))
-                  }
-                  data-testid={`repo-banner-${repo.id}`}
-                >
-                  <div className="vs-repo-banner-left">
+              {!readOnly && topology.mode === 'multi-repo' && (
+                <div className="vs-repo-banner" data-testid={`repo-banner-${repo.id}`}>
+                  <button
+                    type="button"
+                    className="vs-repo-banner-left vs-repo-fold"
+                    aria-expanded={!repoCollapsed}
+                    onClick={() =>
+                      setCollapsedRepos((prev) => ({ ...prev, [repo.id]: !prev[repo.id] }))
+                    }
+                  >
                     {repoCollapsed ? (
                       <ChevronRight size={13} className="muted-icon" />
                     ) : (
@@ -797,11 +878,6 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                     {repo.mergedIntoBase && (
                       <span className="chip-success">{t('diffCanvas.mergedIntoBase')}</span>
                     )}
-                    {repo.committedCount > 0 && (
-                      <span className="chip-subtle">
-                        {t('diffCanvas.commitsCount', { count: repo.committedCount })}
-                      </span>
-                    )}
                     {repo.uncommittedCount > 0 && (
                       <span className="chip-amber">
                         {t('diffCanvas.uncommittedCount', {
@@ -809,13 +885,22 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
                         })}
                       </span>
                     )}
-                  </div>
+                  </button>
+                  {repo.committedCount > 0 && (
+                    <button
+                      type="button"
+                      className="chip-subtle vs-repo-commits"
+                      onClick={() => onShowCommits?.(repo.id)}
+                    >
+                      {t('diffCanvas.commitsCount', { count: repo.committedCount })}
+                    </button>
+                  )}
                   <div className="vs-repo-banner-right">
                     <span>{t('diffCanvas.filesCount', { count: repo.totalChangedFiles })}</span>
                     <span className="vs-add-txt">+{repo.additions}</span>
                     <span className="vs-del-txt">−{repo.deletions}</span>
                   </div>
-                </button>
+                </div>
               )}
 
               {!repoCollapsed && (

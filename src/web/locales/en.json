@@ -86,8 +86,8 @@
   "sidebar": {
     "resize": "Resize sidebar",
     "scopeAriaLabel": "Diff scope",
-    "scopeBranch": "Branch",
-    "scopeUncommitted": "Uncommitted",
+    "scopeBranch": "Compare with base",
+    "scopeUncommitted": "Commits / Uncommitted",
     "filterPlaceholder": "Filter files...",
     "clearSearch": "Clear search",
     "listOptionsTitle": "List options",
@@ -371,5 +371,29 @@
   },
   "minimap": {
     "ariaLabel": "Diff overview"
+  },
+  "commits": {
+    "wip": "Uncommitted workspace changes",
+    "allRepos": "All repositories",
+    "filterRepos": "Filter by repository",
+    "expand": "Expand {{subject}}",
+    "collapse": "Collapse {{subject}}",
+    "noFiles": "No changed files",
+    "moreFiles": "Open the commit to see all its files",
+    "loading": "Loading commits…",
+    "listError": "Could not load commits. Refresh to retry.",
+    "detailError": "Could not load this commit diff. Refresh to retry.",
+    "contentError": "Historical file content is unavailable.",
+    "incomplete": "Some commit history could not be loaded.",
+    "truncated": "The commit list is limited to recent entries.",
+    "noBase": "No comparison base for some repositories.",
+    "empty": "No uncommitted changes or ahead commits",
+    "untitled": "Untitled commit",
+    "readOnly": "Read-only commit preview",
+    "writeComment": "Write a comment in Compare with base ↗",
+    "noBranchFile": "This file has no reviewable change against the base.",
+    "changedHistory": "The selected commit is no longer in this branch history.",
+    "outsideWindow": "The selected commit is outside the available history window.",
+    "shallow": "The parent of this commit is missing from the shallow clone."
   }
 }

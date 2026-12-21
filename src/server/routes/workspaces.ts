@@ -7,14 +7,29 @@ import {
   type WorkspaceReviewResponse,
 } from '../../shared/types.js';
 import {
+  CommitUnavailable,
+  getCommitDiff,
+  getCommitFileContent,
+  getCommitFileDiff,
+  listWorkspaceCommits,
+} from '../commits.js';
+import {
   getCurrentFileFingerprint,
   getFileContent,
   getSingleFileDiff,
   getWorkspaceDiffSummaries,
 } from '../gitDiff.js';
+import { GitOutputLimit } from '../gitOutput.js';
 import { collectWorkspaceScanErrors, reconcileGuide } from '../guide.js';
 import { LOOPBACK_HOST, sendError, sendJson } from '../http/security.js';
-import { parseRequestBody, parseScope, searchQuerySchema } from '../schemas.js';
+import {
+  commitContentQuerySchema,
+  commitFileQuerySchema,
+  commitQuerySchema,
+  parseRequestBody,
+  parseScope,
+  searchQuerySchema,
+} from '../schemas.js';
 import { searchWorkspace } from '../search.js';
 import { getSearchIndex } from '../searchIndex.js';
 import { detectWorkspaceTopology } from '../workspace.js';
@@ -175,6 +190,71 @@ export async function handleWorkspaceRoutes(
     };
 
     sendJson(res, 200, response);
+    return true;
+  }
+
+  if (
+    method === 'GET' &&
+    (pathname === '/api/commits' ||
+      pathname === '/api/commit-diff' ||
+      pathname === '/api/commit-file-diff' ||
+      pathname === '/api/commit-file-content')
+  ) {
+    const ws = url.searchParams.get('ws') || ctx.defaultWorkspace;
+    if (!ws) {
+      sendError(res, 400, 'Missing required query parameter: ws');
+      return true;
+    }
+    const ac = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) ac.abort();
+    });
+    try {
+      const topology = await detectWorkspaceTopology(ws);
+      ac.signal.throwIfAborted();
+      if (pathname === '/api/commits') {
+        const history = await listWorkspaceCommits(topology.members, ac.signal);
+        sendJson(res, 200, history);
+        return true;
+      }
+      const rawQuery = Object.fromEntries(url.searchParams);
+      const { repoId, sha } = parseRequestBody(commitQuerySchema, rawQuery);
+      const members = topology.members.filter((member) => member.id === repoId);
+      if (members.length !== 1) {
+        sendError(res, 404, 'Repository unavailable in workspace');
+        return true;
+      }
+      const [member] = members;
+      const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(8000)]);
+      const data = await (async () => {
+        if (pathname === '/api/commit-diff') {
+          return getCommitDiff(member, sha, topology.mode === 'multi-repo', signal);
+        }
+        if (pathname === '/api/commit-file-content') {
+          const { path, side } = parseRequestBody(commitContentQuerySchema, rawQuery);
+          return getCommitFileContent(member, sha, path, side, signal);
+        }
+        const { path } = parseRequestBody(commitFileQuerySchema, rawQuery);
+        return getCommitFileDiff(member, sha, path, signal);
+      })();
+      if (!ac.signal.aborted) sendJson(res, 200, data);
+    } catch (error) {
+      if (ac.signal.aborted) return true;
+      if (error instanceof CommitUnavailable) {
+        const shallowBoundary = error.reason === 'shallow-boundary';
+        sendJson(res, shallowBoundary ? 409 : 404, {
+          error: error.message,
+          reason: error.reason,
+          shallowBoundary,
+        });
+      } else if (error instanceof GitOutputLimit) {
+        sendError(res, 413, error.message);
+      } else if (error instanceof Error && error.name === 'TimeoutError') {
+        sendError(res, 504, 'Commit lookup timed out');
+      } else {
+        throw error;
+      }
+    }
     return true;
   }
 

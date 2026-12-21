@@ -39,6 +39,13 @@ import { createDiffLoadQueue } from './diffLoadQueue.js';
 
 export type DiffSurface = 'stream' | 'focused';
 
+import {
+  type CommitActions,
+  type CommitState,
+  createCommitActions,
+  initialCommitState,
+} from './commitPreview.js';
+
 export interface JumpState {
   nonce: number;
   target: { kind: 'file' | 'chapter'; id: string } | null;
@@ -85,7 +92,7 @@ interface ReviewStoreInternal {
   toastTimerId: ReturnType<typeof setTimeout> | null;
 }
 
-export interface ReviewStoreState {
+export interface ReviewStoreState extends CommitState, CommitActions {
   workspaces: WorkspaceListItem[];
   wsPath: string;
   scope: DiffScope;
@@ -220,6 +227,7 @@ function createInitialData(overrides?: {
     : readInitialUrlState();
 
   return {
+    ...initialCommitState(urlInit.scope === 'uncommitted'),
     workspaces: [] as WorkspaceListItem[],
     wsPath: urlInit.wsPath,
     scope: urlInit.scope,
@@ -459,6 +467,8 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
   return {
     ...createInitialData(),
 
+    ...createCommitActions(set, get),
+
     showToast: (text, isError = false) => {
       const internal = get()._internal;
       if (internal.toastTimerId !== null) {
@@ -500,10 +510,12 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
     },
 
     selectWorkspace: (nextWs) => {
+      get().exitCommits();
       const { scope, _internal } = get();
       _internal.initializedViewWs = null;
       _internal.initialViewParam = null;
       set({
+        ...initialCommitState(scope === 'uncommitted'),
         wsPath: nextWs,
         openFileTabs: [],
         focusedFileId: null,
@@ -572,7 +584,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
             nextStreamMode = internal.initialViewParam;
             internal.initialViewParam = null;
           } else {
-            const autoMode: StreamMode = data.guide ? 'guide' : 'all';
+            const autoMode: StreamMode = data.guide && !get().commitWipActive ? 'guide' : 'all';
             resolvedViewForUrl = autoMode;
             nextStreamMode = autoMode;
           }
@@ -600,6 +612,8 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
               : (firstFile?.id ?? null),
           ...nextChapterPatch,
         }));
+
+        get().applyPendingFile();
 
         if (typeof document !== 'undefined') {
           document.title = `${data.workspace.displayName} · GuideDiff`;
@@ -1280,6 +1294,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
     },
 
     jumpToComment: (comment, autoMarkViewed = false, fileOnly = false) => {
+      get().exitCommits();
       const state = get();
       if (comment.scope !== state.scope || comment.status === 'resolved') return;
       const targetId = `${comment.repoId}:${comment.filePath}`;
@@ -1328,6 +1343,7 @@ export const useReviewStore = create<ReviewStoreState>((set, get) => {
     },
 
     resetStore: (initialUrl) => {
+      get().exitCommits();
       const prevTimer = get()._internal.toastTimerId;
       if (prevTimer !== null) clearTimeout(prevTimer);
       set(createInitialData(initialUrl));

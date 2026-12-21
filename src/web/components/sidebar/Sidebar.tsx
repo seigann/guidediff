@@ -19,6 +19,7 @@ import type {
 } from '../../../shared/types.js';
 import type { GuideReadingMode, SidebarListOptions } from '../../preferences.js';
 import { ChapterList } from './ChapterList.js';
+import { CommitTreeList } from './CommitTreeList.js';
 import { FileTreeList, type RepoTreeEntry } from './FileTreeList.js';
 import { ListOptionsPopover } from './ListOptionsPopover.js';
 
@@ -28,7 +29,8 @@ interface SidebarProps {
   topology: WorkspaceTopology;
   repos: RepoDiffSummary[];
   comments: ReviewComment[];
-  scope: DiffScope;
+  commitsOpen: boolean;
+  onEnterCommits: () => void;
   streamMode: StreamMode;
   guide: ReconciledReviewGuide | null;
   guideReadingMode: GuideReadingMode;
@@ -56,7 +58,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   topology,
   repos,
   comments,
-  scope,
+  commitsOpen,
+  onEnterCommits,
   streamMode,
   guide,
   guideReadingMode,
@@ -173,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="vs-scope-tabs" role="group" aria-label={t('sidebar.scopeAriaLabel')}>
           <button
             type="button"
-            className={scope === 'branch' ? 'active' : ''}
+            className={!commitsOpen ? 'active' : ''}
             onClick={() => onChangeScope('branch')}
             data-testid="scope-branch-btn"
           >
@@ -181,8 +184,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
           <button
             type="button"
-            className={scope === 'uncommitted' ? 'active' : ''}
-            onClick={() => onChangeScope('uncommitted')}
+            className={commitsOpen ? 'active' : ''}
+            onClick={onEnterCommits}
             data-testid="scope-uncommitted-btn"
           >
             {t('sidebar.scopeUncommitted')}
@@ -211,77 +214,83 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          <ListOptionsPopover
-            open={listMenuOpen}
-            menuRef={listMenuRef}
-            streamMode={streamMode}
-            onlyUnviewed={onlyUnviewed}
-            listOptions={listOptions}
-            onToggleOpen={() => setListMenuOpen((v) => !v)}
-            onClose={() => setListMenuOpen(false)}
-            onToggleOnlyUnviewed={onToggleOnlyUnviewed}
-            onUpdateListOptions={onUpdateListOptions}
-            onCollapseAllFolders={() => {
-              const next: Record<string, boolean> = {};
-              for (const k of allFolderKeys) next[k] = true;
-              setCollapsedFolders(next);
-              setListMenuOpen(false);
-            }}
-            onExpandAllFolders={() => {
-              setCollapsedFolders({});
-              setListMenuOpen(false);
-            }}
-          />
+          {!commitsOpen && (
+            <ListOptionsPopover
+              open={listMenuOpen}
+              menuRef={listMenuRef}
+              streamMode={streamMode}
+              onlyUnviewed={onlyUnviewed}
+              listOptions={listOptions}
+              onToggleOpen={() => setListMenuOpen((v) => !v)}
+              onClose={() => setListMenuOpen(false)}
+              onToggleOnlyUnviewed={onToggleOnlyUnviewed}
+              onUpdateListOptions={onUpdateListOptions}
+              onCollapseAllFolders={() => {
+                const next: Record<string, boolean> = {};
+                for (const k of allFolderKeys) next[k] = true;
+                setCollapsedFolders(next);
+                setListMenuOpen(false);
+              }}
+              onExpandAllFolders={() => {
+                setCollapsedFolders({});
+                setListMenuOpen(false);
+              }}
+            />
+          )}
         </div>
       </div>
 
-      <div
-        className="vs-tree"
-        role="tree"
-        aria-label={
-          streamMode === 'guide' ? t('sidebar.guideOutlineAria') : t('sidebar.fileTreeAria')
-        }
-      >
-        {streamMode === 'guide' ? (
-          <ChapterList
-            topology={topology}
-            guide={guide}
-            guideReadingMode={guideReadingMode}
-            activeChapterId={activeChapterId}
-            orcaAvailable={orcaAvailable}
-            activeFileId={activeFileId}
-            onlyUnviewed={onlyUnviewed}
-            mutationsDisabled={mutationsDisabled}
-            searchQuery={searchQuery}
-            fileById={fileById}
-            commentCountByFile={commentCountByFile}
-            expandedTreeChapters={expandedTreeChapters}
-            onSelectFile={onSelectFile}
-            onSelectFileInGuide={onSelectFileInGuide}
-            onClickGuideChapter={onClickGuideChapter}
-            onToggleGuideChapterTree={onToggleGuideChapterTree}
-            onSwitchToAllChanges={onSwitchToAllChanges}
-            onToggleViewed={onToggleViewed}
-          />
-        ) : (
-          <FileTreeList
-            topology={topology}
-            repoTrees={repoTrees}
-            zeroRepos={zeroRepos}
-            searchQuery={searchQuery}
-            activeFileId={activeFileId}
-            mutationsDisabled={mutationsDisabled}
-            listOptions={listOptions}
-            commentCountByFile={commentCountByFile}
-            collapsedFolders={collapsedFolders}
-            onToggleFolder={(folderKey) =>
-              setCollapsedFolders((prev) => ({ ...prev, [folderKey]: !prev[folderKey] }))
-            }
-            onSelectFile={onSelectFile}
-            onToggleViewed={onToggleViewed}
-          />
-        )}
-      </div>
+      {commitsOpen ? (
+        <CommitTreeList topology={topology} query={searchQuery} onSelectWipFile={onSelectFile} />
+      ) : (
+        <div
+          className="vs-tree"
+          role="tree"
+          aria-label={
+            streamMode === 'guide' ? t('sidebar.guideOutlineAria') : t('sidebar.fileTreeAria')
+          }
+        >
+          {streamMode === 'guide' ? (
+            <ChapterList
+              topology={topology}
+              guide={guide}
+              guideReadingMode={guideReadingMode}
+              activeChapterId={activeChapterId}
+              orcaAvailable={orcaAvailable}
+              activeFileId={activeFileId}
+              onlyUnviewed={onlyUnviewed}
+              mutationsDisabled={mutationsDisabled}
+              searchQuery={searchQuery}
+              fileById={fileById}
+              commentCountByFile={commentCountByFile}
+              expandedTreeChapters={expandedTreeChapters}
+              onSelectFile={onSelectFile}
+              onSelectFileInGuide={onSelectFileInGuide}
+              onClickGuideChapter={onClickGuideChapter}
+              onToggleGuideChapterTree={onToggleGuideChapterTree}
+              onSwitchToAllChanges={onSwitchToAllChanges}
+              onToggleViewed={onToggleViewed}
+            />
+          ) : (
+            <FileTreeList
+              topology={topology}
+              repoTrees={repoTrees}
+              zeroRepos={zeroRepos}
+              searchQuery={searchQuery}
+              activeFileId={activeFileId}
+              mutationsDisabled={mutationsDisabled}
+              listOptions={listOptions}
+              commentCountByFile={commentCountByFile}
+              collapsedFolders={collapsedFolders}
+              onToggleFolder={(folderKey) =>
+                setCollapsedFolders((prev) => ({ ...prev, [folderKey]: !prev[folderKey] }))
+              }
+              onSelectFile={onSelectFile}
+              onToggleViewed={onToggleViewed}
+            />
+          )}
+        </div>
+      )}
       {resizeHandle}
     </aside>
   );

@@ -345,3 +345,55 @@ export interface DeliverResponse {
   comments: ReviewComment[];
   receipt?: unknown;
 }
+
+export interface CommitFileSummary {
+  path: string;
+  oldPath?: string;
+  status: FileChangeStatus;
+}
+
+export interface CommitSummary {
+  sha: string;
+  repoId: string;
+  committedAtMs: number;
+  subject: string;
+  files: CommitFileSummary[];
+  filesTruncated: boolean;
+  shallowBoundary?: boolean;
+}
+
+export interface RepoCommitHistory {
+  repoId: string;
+  repoName: string;
+  headOid: string | null;
+  baseRef: string | null;
+  mergeBase: string | null;
+  baseStatus: 'available' | 'empty' | 'unavailable';
+  mergedIntoBase: boolean;
+  truncated: boolean;
+  incomplete: boolean;
+  commits: CommitSummary[];
+}
+
+export interface WorkspaceCommitsResponse {
+  repos: RepoCommitHistory[];
+  truncated: boolean;
+  incomplete: boolean;
+}
+
+export interface CommitDiffResponse {
+  sha: string;
+  repoId: string;
+  committedAtMs: number;
+  subject: string;
+  body: string;
+  files: DiffFileSummary[];
+}
+
+export type CommitFileContentResponse =
+  | ({ available: true } & FileContentResponse)
+  | { available: false; reason: 'submodule' | 'missing' | 'binary' | 'limit' };
+
+export function commitFileId(repoId: string, sha: string, path: string): string {
+  return `commit:${repoId}:${sha}:${path}`;
+}
