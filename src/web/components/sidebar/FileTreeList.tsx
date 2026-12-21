@@ -88,7 +88,7 @@ export const FileTreeList: React.FC<FileTreeListProps> = ({
 
   const renderTreeNodes = (nodes: FileTreeNode[], depth: number): React.ReactNode =>
     nodes.map((node) => {
-      const marginLeft = 10 + depth * 12;
+      const rowStyle = { '--tree-indent': `min(${10 + depth * 12}px, 50%)` } as React.CSSProperties;
 
       if (node.kind === 'folder') {
         const isCollapsed = Boolean(collapsedFolders[node.key]);
@@ -100,7 +100,7 @@ export const FileTreeList: React.FC<FileTreeListProps> = ({
             <button
               type="button"
               className={`vs-tree-folder ${allViewed ? 'viewed' : ''}`}
-              style={{ marginLeft }}
+              style={rowStyle}
               onClick={() => onToggleFolder(node.key)}
               title={node.fullPath}
               data-testid={`tree-folder-${node.fullPath}`}
@@ -143,7 +143,7 @@ export const FileTreeList: React.FC<FileTreeListProps> = ({
           aria-selected={isActive}
           tabIndex={0}
           className={`vs-tree-file vs-all-tree-file ${isActive ? 'selected' : ''} ${isViewed ? 'viewed' : ''}`}
-          style={{ marginLeft }}
+          style={rowStyle}
           onClick={() => onSelectFile(file.id)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {

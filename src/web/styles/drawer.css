@@ -59,11 +59,20 @@
 
 .vs-drawer-body {
   flex: 1;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.vs-drawer-body .vs-composer-top,
+.vs-drawer-body .vs-composer-tags {
+  flex-wrap: wrap;
+}
+.vs-drawer-body .vs-composer-tags {
+  max-width: 100%;
 }
 
 .vs-add-global-btn {
@@ -80,6 +89,7 @@
 }
 
 .vs-drawer-item {
+  min-width: 0;
   border: 1px solid var(--vs-border);
   background: var(--vs-panel-bg);
   border-radius: var(--vs-r-ctrl);
@@ -129,6 +139,7 @@
 .vs-drawer-item-foot {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 1px;
 }
@@ -209,6 +220,7 @@
 .target-card {
   appearance: none;
   width: 100%;
+  min-width: 0;
   text-align: left;
   padding: 8px 10px;
   border-radius: var(--vs-r-ctrl);
@@ -740,5 +752,6 @@
 
 .vs-comment-needs-review {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
