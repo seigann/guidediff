@@ -49,6 +49,7 @@
   --vs-fg-code: #d4d4d4;
   --vs-fg-muted: #969696;
   --vs-fg-dim: #737373;
+  --vs-diff-whitespace: #687078;
 
   /* Soft diff tints & semantic colors */
   --vs-diff-add-bg: rgba(155, 185, 85, 0.12);
@@ -76,6 +77,7 @@
 
   /* Layout metrics & radii */
   --vs-sb-w: 264px;
+  --vs-drawer-w: 356px;
   --vs-sb-pad: 10px;
   --vs-outer-r: 10px;
   --vs-ed-pad: 24px;
@@ -133,6 +135,7 @@
   --vs-fg-code: #24292f;
   --vs-fg-muted: #666666;
   --vs-fg-dim: #8a8a8a;
+  --vs-diff-whitespace: #89929b;
 
   --vs-diff-add-bg: rgba(155, 185, 85, 0.16);
   --vs-diff-add-gutter: #2da44e;

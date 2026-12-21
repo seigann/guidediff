@@ -35,6 +35,12 @@
   width: auto;
   padding-right: 12px;
 }
+@media (max-width: 760px) {
+  .vs-title-left {
+    width: auto;
+  }
+}
+
 .vs-title-left .vs-icon-btn {
   margin-left: -4px;
 }

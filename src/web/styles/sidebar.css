@@ -14,12 +14,44 @@
 }
 
 .vs-sidebar {
+  position: relative;
   width: var(--vs-sb-w);
   flex-shrink: 0;
   background: var(--vs-chrome-bg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  user-select: none;
+}
+
+.vs-panel-resize-handle {
+  position: absolute;
+  inset-block: 0;
+  width: 6px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.vs-sidebar > .vs-panel-resize-handle {
+  right: 0;
+}
+
+.vs-panel-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: 2px;
+  pointer-events: none;
+}
+
+.vs-panel-resize-handle:is(:hover, :focus-visible, [data-resizing])::after {
+  background: color-mix(in srgb, var(--vs-accent) 55%, transparent);
+}
+
+body.vs-panel-resizing,
+body.vs-panel-resizing .vs-app * {
+  cursor: col-resize;
   user-select: none;
 }
 

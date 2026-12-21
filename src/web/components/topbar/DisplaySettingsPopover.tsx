@@ -220,6 +220,18 @@ export const DisplaySettingsPopover: React.FC<DisplaySettingsPopoverProps> = ({
           </div>
 
           <div className="opt-row">
+            <span>{t('topbar.options.showWhitespace')}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-label={t('topbar.options.showWhitespace')}
+              aria-checked={diffOptions.showWhitespace}
+              className={`toggle-switch ${diffOptions.showWhitespace ? 'on' : ''}`}
+              onClick={() => onUpdateDiffOptions({ showWhitespace: !diffOptions.showWhitespace })}
+            />
+          </div>
+
+          <div className="opt-row">
             <span>{t('topbar.options.expandUnchanged')}</span>
             <button
               type="button"

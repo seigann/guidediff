@@ -23,6 +23,7 @@ import { FileTreeList, type RepoTreeEntry } from './FileTreeList.js';
 import { ListOptionsPopover } from './ListOptionsPopover.js';
 
 interface SidebarProps {
+  resizeHandle: React.ReactNode;
   panelTabs?: React.ReactNode;
   topology: WorkspaceTopology;
   repos: RepoDiffSummary[];
@@ -50,6 +51,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  resizeHandle,
   panelTabs,
   topology,
   repos,
@@ -280,6 +282,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
         )}
       </div>
+      {resizeHandle}
     </aside>
   );
 };

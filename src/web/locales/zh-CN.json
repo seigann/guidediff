@@ -65,6 +65,7 @@
       "tabSize": "Tab 宽度",
       "decreaseTabSize": "减小 Tab 宽度",
       "increaseTabSize": "增大 Tab 宽度",
+      "showWhitespace": "显示空白字符",
       "expandUnchanged": "展开整文件上下文",
       "theme": "界面主题",
       "themeDark": "深色",
@@ -81,6 +82,7 @@
     "closeFile": "关闭 {{name}}"
   },
   "sidebar": {
+    "resize": "调整侧边栏宽度",
     "scopeAriaLabel": "Diff 范围",
     "scopeBranch": "对比基线全量",
     "scopeUncommitted": "仅未提交",
@@ -241,6 +243,7 @@
     }
   },
   "drawer": {
+    "resize": "调整右侧抽屉宽度",
     "tabComments": "批注清单 ({{count}})",
     "tabSendOrca": "发送到 Orca",
     "tabSendAgent": "发送给 Agent",

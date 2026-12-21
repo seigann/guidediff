@@ -7,6 +7,7 @@ import { getUnsentComments } from '../shared/commentFormat.js';
 import type { DiffFileSummary } from '../shared/types.js';
 import { DiffCanvas } from './components/DiffCanvas.js';
 import type { FlashLineTarget } from './components/diff/types.js';
+import { PanelResizeHandle } from './components/PanelResizeHandle.js';
 import { QuickOpenModal } from './components/QuickOpenModal.js';
 import { RightDrawer } from './components/RightDrawer.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -30,7 +31,8 @@ import {
 
 export const App: React.FC = () => {
   const { t } = useTranslation();
-  const { prefs, setTheme, setGuideReadingMode, updateDiff, updateList } = useReviewPreferences();
+  const { prefs, setTheme, setGuideReadingMode, updateDiff, updateList, setPanelWidth } =
+    useReviewPreferences();
 
   const store = useReviewStore(
     useShallow((state) => ({
@@ -237,6 +239,10 @@ export const App: React.FC = () => {
     [prefs.diff.lineDiffType],
   );
 
+  const sidebarResizeHandle = (
+    <PanelResizeHandle panel="sidebarWidth" width={prefs.sidebarWidth} onResize={setPanelWidth} />
+  );
+
   const content = (
     <WorkerPoolContextProvider poolOptions={poolOptions} highlighterOptions={highlighterOptions}>
       <div className="vs-app" data-vs-theme={prefs.theme}>
@@ -307,6 +313,7 @@ export const App: React.FC = () => {
             {store.sidebarOpen &&
               (codeSearchOpen ? (
                 <WorkspaceSearch
+                  resizeHandle={sidebarResizeHandle}
                   tabs={searchTabs}
                   ws={effectiveWs}
                   scope={store.scope}
@@ -320,6 +327,7 @@ export const App: React.FC = () => {
                 />
               ) : (
                 <Sidebar
+                  resizeHandle={sidebarResizeHandle}
                   panelTabs={searchTabs}
                   topology={store.review.workspace}
                   repos={store.review.repos}
@@ -407,6 +415,13 @@ export const App: React.FC = () => {
             />
 
             <RightDrawer
+              resizeHandle={
+                <PanelResizeHandle
+                  panel="drawerWidth"
+                  width={prefs.drawerWidth}
+                  onResize={setPanelWidth}
+                />
+              }
               open={store.rightDrawerOpen}
               activeTab={store.rightDrawerTab}
               wsPath={effectiveWs}

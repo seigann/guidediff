@@ -20,6 +20,7 @@ export function buildDiffUnsafeCSS(params: {
   const isLight = params.theme === 'light';
   const bg = isLight ? '#ffffff' : '#1e1e1f';
   const fg = isLight ? '#24292f' : '#d4d4d4';
+  const whitespace = isLight ? '#89929b' : '#687078';
   const fgNumber = isLight ? '#8a8a8a' : '#737373';
   const border = isLight ? '#e4e4e7' : '#2b2b2e';
   const borderSubtle = isLight ? '#ededf0' : '#252528';
@@ -96,6 +97,7 @@ export function buildDiffUnsafeCSS(params: {
       --diffs-header-font-family: ${uiFont};
       --diffs-font-size: 13px;
       --diffs-line-height: 21px;
+      --diffs-whitespace-color: var(--vs-diff-whitespace, ${whitespace});
       --diffs-tab-size: ${params.tabSize};
       --diffs-gap-block: 0px;
       --diffs-gap-inline: 0px;
@@ -105,7 +107,21 @@ export function buildDiffUnsafeCSS(params: {
 
     pre, code {
       background-color: ${bg} !important;
-      tab-size: ${params.tabSize};
+      tab-size: var(--diffs-tab-size);
+    }
+
+    /* Paint markers behind the original inline text, preserving native tab stops and wrapping. */
+    [data-ws='space'] {
+      background-image: radial-gradient(circle at center, var(--diffs-whitespace-color) 0.8px, transparent 1.2px);
+      background-size: 1ch 100%;
+      background-repeat: repeat-x;
+    }
+
+    [data-ws='tab'] {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 4h7M4.5 1.5 7 4l-2.5 2.5' fill='none' stroke='%23${whitespace.slice(1)}' stroke-width='0.8'/%3E%3C/svg%3E");
+      background-position: left center;
+      background-size: 1ch auto;
+      background-repeat: no-repeat;
     }
 
     [data-file-info], [data-diffs-header] {

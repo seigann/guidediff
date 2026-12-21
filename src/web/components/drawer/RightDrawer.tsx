@@ -29,6 +29,7 @@ import type { RightDrawerTab } from './types.js';
 export type { RightDrawerTab } from './types.js';
 
 interface RightDrawerProps {
+  resizeHandle: React.ReactNode;
   open: boolean;
   activeTab: RightDrawerTab;
   wsPath: string;
@@ -49,6 +50,7 @@ interface RightDrawerProps {
 }
 
 export const RightDrawer: React.FC<RightDrawerProps> = ({
+  resizeHandle,
   open,
   activeTab,
   wsPath,
@@ -324,6 +326,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = ({
           onDoneDeliver={() => onChangeTab('comments')}
         />
       )}
+      {resizeHandle}
     </aside>
   );
 };

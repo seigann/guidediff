@@ -54,6 +54,15 @@ describe('web i18n locale dictionaries & detection', () => {
     }
   });
 
+  it('localizes the whitespace setting and panel separators in both languages', () => {
+    expect([en.topbar.options.showWhitespace, zhCN.topbar.options.showWhitespace]).toEqual([
+      'Show whitespace',
+      '显示空白字符',
+    ]);
+    expect([en.sidebar.resize, zhCN.sidebar.resize]).toEqual(['Resize sidebar', '调整侧边栏宽度']);
+    expect([en.drawer.resize, zhCN.drawer.resize]).toEqual(['Resize drawer', '调整右侧抽屉宽度']);
+  });
+
   it('normalizes Chinese and English locale variants and returns null for unsupported tags', () => {
     expect(normalizeLocale('zh')).toBe('zh-CN');
     expect(normalizeLocale('zh-CN')).toBe('zh-CN');

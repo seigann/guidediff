@@ -11,7 +11,15 @@ import {
   FileDiff as PierreFileDiff,
 } from '@pierre/diffs/react';
 import type React from 'react';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { splitPathParts } from '../../../shared/fileTree.js';
 import type {
@@ -44,6 +52,7 @@ import type {
   DraftLineSelection,
   FlashLineTarget,
 } from './types.js';
+import { updateWhitespaceMarkers } from './whitespaceDom.js';
 
 export type { DraftLineSelection, FlashLineTarget } from './types.js';
 
@@ -330,6 +339,31 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
     };
   }, [flashLineTarget, file.id, viewMode, diffOptions.diffStyle, t]);
 
+  const showWhitespace = diffOptions.showWhitespace;
+  const whitespaceEnabled = useRef(showWhitespace);
+  useLayoutEffect(() => {
+    if (whitespaceEnabled.current === showWhitespace) return;
+    whitespaceEnabled.current = showWhitespace;
+    const root = hostWrapRef.current?.querySelector('diffs-container')?.shadowRoot;
+    if (root) updateWhitespaceMarkers(root, showWhitespace);
+  }, [showWhitespace]);
+
+  const onFilePostRender = useCallback((node: HTMLElement, _instance: unknown, phase: string) => {
+    if (phase !== 'unmount' && whitespaceEnabled.current && node.shadowRoot) {
+      updateWhitespaceMarkers(node.shadowRoot, true);
+    }
+  }, []);
+
+  const onDiffPostRender = useCallback(
+    (node: HTMLElement, instance: unknown, phase: string) => {
+      onFilePostRender(node, instance, phase);
+      if (phase !== 'unmount' && node.shadowRoot?.querySelector('[data-line]')) {
+        setRenderedDiff(node);
+      }
+    },
+    [onFilePostRender],
+  );
+
   const unsafeCSS = useMemo(
     () =>
       buildDiffUnsafeCSS({
@@ -402,13 +436,10 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       onGutterUtilityClick: handleRangeCommit,
       onLineSelectionEnd: handleRangeCommit,
       loadDiffFiles,
-      onPostRender: (node, _instance, phase) => {
-        if (phase !== 'unmount' && node.shadowRoot?.querySelector('[data-line]'))
-          setRenderedDiff(node);
-      },
+      onPostRender: onDiffPostRender,
       unsafeCSS,
     }),
-    [theme, diffOptions, handleRangeCommit, loadDiffFiles, unsafeCSS],
+    [theme, diffOptions, handleRangeCommit, loadDiffFiles, onDiffPostRender, unsafeCSS],
   );
 
   const fileComponentOptions = useMemo<FileOptions<AnnotationPayload, undefined>>(
@@ -444,6 +475,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
           isFileLevel: false,
         });
       },
+      onPostRender: onFilePostRender,
       unsafeCSS,
     }),
     [
@@ -451,6 +483,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       diffOptions.overflow,
       diffOptions.showLineNumbers,
       viewMode,
+      onFilePostRender,
       unsafeCSS,
       setDraftSelection,
     ],

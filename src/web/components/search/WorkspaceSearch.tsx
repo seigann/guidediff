@@ -43,6 +43,7 @@ export function SearchPanelTabs({
 export type SearchRequest = Parameters<typeof fetchCodeSearch>[0];
 
 export function WorkspaceSearch({
+  resizeHandle,
   tabs,
   ws,
   scope,
@@ -51,6 +52,7 @@ export function WorkspaceSearch({
   focusNonce,
   onSelect,
 }: {
+  resizeHandle: ReactNode;
   tabs: ReactNode;
   ws: string;
   scope: DiffScope;
@@ -230,6 +232,7 @@ export function WorkspaceSearch({
           </section>
         ))}
       </div>
+      {resizeHandle}
     </aside>
   );
 }

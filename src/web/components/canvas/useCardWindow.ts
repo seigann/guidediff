@@ -60,14 +60,11 @@ export function useCardWindow(
       measured.current.clear();
       measuredLayout.current = layoutKey;
     }
-    let width = root.clientWidth;
-
     const updateLayout = () => {
-      if (width !== root.clientWidth) {
-        width = root.clientWidth;
-        measured.current.clear();
-      }
+      const width = root.clientWidth;
       // The shell occupies the measured or estimated height even with its diff unmounted.
+      // Keep the last measurement for offscreen shells during width changes so they
+      // hold their space until the new width can be measured on remount.
       // Its document position also includes chapter/repository headers and layout gaps.
       const positions = new Map<string, CardPosition>();
       const rootTop = root.getBoundingClientRect().top + root.clientTop;

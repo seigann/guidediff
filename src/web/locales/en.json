@@ -65,6 +65,7 @@
       "tabSize": "Tab size",
       "decreaseTabSize": "Decrease tab size",
       "increaseTabSize": "Increase tab size",
+      "showWhitespace": "Show whitespace",
       "expandUnchanged": "Expand full file context",
       "theme": "Theme",
       "themeDark": "Dark",
@@ -83,6 +84,7 @@
     "closeFile": "Close {{name}}"
   },
   "sidebar": {
+    "resize": "Resize sidebar",
     "scopeAriaLabel": "Diff scope",
     "scopeBranch": "Branch",
     "scopeUncommitted": "Uncommitted",
@@ -248,6 +250,7 @@
     }
   },
   "drawer": {
+    "resize": "Resize drawer",
     "tabComments": "Notes ({{count}})",
     "tabSendOrca": "Send to Orca",
     "tabSendAgent": "Send to Agent",

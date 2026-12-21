@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import type {
   DiffBgIntensity,
   DiffIndicatorsMode,
@@ -18,6 +18,7 @@ export interface DiffDisplayOptions {
   bgIntensity: DiffBgIntensity;
   minimap: MinimapMode;
   tabSize: number;
+  showWhitespace: boolean;
   expandUnchanged: boolean;
 }
 
@@ -34,6 +35,21 @@ export interface ReviewPreferences {
   guideReadingMode: GuideReadingMode;
   diff: DiffDisplayOptions;
   list: SidebarListOptions;
+  sidebarWidth?: number;
+  drawerWidth?: number;
+}
+
+export const PANEL_WIDTHS = {
+  sidebarWidth: { property: '--vs-sb-w', defaultWidth: 264, min: 200, max: 520 },
+  drawerWidth: { property: '--vs-drawer-w', defaultWidth: 356, min: 280, max: 600 },
+} as const;
+
+export type PanelWidth = keyof typeof PANEL_WIDTHS;
+
+export function clampPanelWidth(panel: PanelWidth, value: unknown): number {
+  const { min, max, defaultWidth } = PANEL_WIDTHS[panel];
+  if (typeof value !== 'number' || !Number.isFinite(value)) return defaultWidth;
+  return Math.max(min, Math.min(max, Math.round(value)));
 }
 
 export const DEFAULT_PREFERENCES: ReviewPreferences = {
@@ -48,6 +64,7 @@ export const DEFAULT_PREFERENCES: ReviewPreferences = {
     bgIntensity: 'subtle',
     minimap: 'auto',
     tabSize: 2,
+    showWhitespace: false,
     expandUnchanged: false,
   },
   list: {
@@ -58,18 +75,20 @@ export const DEFAULT_PREFERENCES: ReviewPreferences = {
 
 const STORAGE_KEY = 'guidediff:prefs:v1';
 
-function loadPreferences(): ReviewPreferences {
+export function parsePreferences(raw: string | null): ReviewPreferences {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_PREFERENCES;
     const parsed = JSON.parse(raw) as Partial<ReviewPreferences>;
     return {
+      sidebarWidth: clampPanelWidth('sidebarWidth', parsed.sidebarWidth),
+      drawerWidth: clampPanelWidth('drawerWidth', parsed.drawerWidth),
       theme: parsed.theme === 'light' ? 'light' : 'dark',
       guideReadingMode: parsed.guideReadingMode === 'stream' ? 'stream' : 'chapter',
       diff: {
         ...DEFAULT_PREFERENCES.diff,
         ...(parsed.diff ?? {}),
         tabSize: Math.max(1, Math.min(8, Number(parsed.diff?.tabSize ?? 2) || 2)),
+        showWhitespace: parsed.diff?.showWhitespace === true,
       },
       list: {
         ...DEFAULT_PREFERENCES.list,
@@ -78,6 +97,14 @@ function loadPreferences(): ReviewPreferences {
         groupBy: parsed.list?.groupBy === 'tree' ? 'tree' : 'kind',
       },
     };
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
+
+function loadPreferences(): ReviewPreferences {
+  try {
+    return parsePreferences(window.localStorage.getItem(STORAGE_KEY));
   } catch {
     return DEFAULT_PREFERENCES;
   }
@@ -102,6 +129,20 @@ export function useReviewPreferences() {
     root.style.setProperty('--diffs-tab-size', String(prefs.diff.tabSize));
   }, [prefs.theme, prefs.diff.tabSize]);
 
+  const { sidebarWidth, drawerWidth } = prefs;
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty(
+      '--vs-sb-w',
+      `${clampPanelWidth('sidebarWidth', sidebarWidth)}px`,
+    );
+  }, [sidebarWidth]);
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty(
+      '--vs-drawer-w',
+      `${clampPanelWidth('drawerWidth', drawerWidth)}px`,
+    );
+  }, [drawerWidth]);
+
   const setTheme = useCallback((theme: ThemeMode) => {
     setPrefs((prev) => ({ ...prev, theme }));
   }, []);
@@ -124,5 +165,10 @@ export function useReviewPreferences() {
     }));
   }, []);
 
-  return { prefs, setTheme, setGuideReadingMode, updateDiff, updateList };
+  const setPanelWidth = useCallback((panel: PanelWidth, width: number) => {
+    const next = clampPanelWidth(panel, width);
+    setPrefs((prev) => (prev[panel] === next ? prev : { ...prev, [panel]: next }));
+  }, []);
+
+  return { prefs, setTheme, setGuideReadingMode, updateDiff, updateList, setPanelWidth };
 }
