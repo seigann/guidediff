@@ -159,10 +159,22 @@ export function useCardWindow(
     };
   }, [layoutKey, streamKey, scrollRef, streaming]);
 
-  const rememberAnchor = useCallback((id: string | null, scrollTop: number) => {
-    const position = id && positionRef.current.get(id);
-    anchor.current = id && position ? { id, scrollTop, offset: position.top - scrollTop } : null;
-  }, []);
+  const rememberAnchor = useCallback(
+    (id: string | null, scrollTop: number) => {
+      if (!id) {
+        anchor.current = null;
+        return;
+      }
+      const root = scrollRef.current;
+      const node = nodes.current.get(id);
+      if (!root || !node) return;
+      const viewport = root.getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) return;
+      anchor.current = { id, scrollTop, offset: rect.top - viewport.top - root.clientTop };
+    },
+    [scrollRef],
+  );
 
   const placeholderHeight = (file: DiffFileSummary, split: boolean) =>
     (measuredLayout.current === layoutKey

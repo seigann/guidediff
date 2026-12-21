@@ -38,15 +38,15 @@ const MAX_EAGER_GUIDE_CHAPTERS = 3;
 const SOURCE_EXTENSION =
   /\.(?:[cm]?[jt]sx?|vue|svelte|astro|css|scss|sass|less|html|py|rb|go|rs|swift|kt|java|scala|cs|c|cc|cpp|h|hpp|m|mm|php|sh|bash|zsh|ps1|lua|r|sql)$/i;
 const MAX_UNTRACKED_EAGER_BYTES = 256 * 1024;
-const MAX_FILE_CONTENT_BYTES = 2 * 1024 * 1024;
-const MAX_FILE_CONTENT_LINES = 20000;
+export const MAX_FILE_CONTENT_BYTES = 2 * 1024 * 1024;
+export const MAX_FILE_CONTENT_LINES = 20000;
 
 export const MAX_EAGER_FILES = 40;
 export const MAX_EAGER_TOTAL_LINES = 6000;
 export const MAX_EAGER_TOTAL_BYTES = 1_500_000;
 const MAX_DETAIL_PATCH = { bytes: 2 * 1024 * 1024, lines: 20_000 };
 
-const gitEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
+const gitEnv = () => ({ ...process.env, GIT_OPTIONAL_LOCKS: '0' });
 const gitArgs = (repoPath: string, args: string[]) => [
   '--no-optional-locks',
   '--literal-pathspecs',
@@ -55,38 +55,63 @@ const gitArgs = (repoPath: string, args: string[]) => [
   ...args,
 ];
 
-async function runGit(repoPath: string, args: string[]): Promise<string> {
+export async function runGit(
+  repoPath: string,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  if (signal) {
+    return withGitOutput(
+      repoPath,
+      args,
+      async (output) => {
+        const parts: Buffer[] = [];
+        let bytes = 0;
+        for await (const chunk of output) {
+          bytes += chunk.length;
+          if (bytes > 8 * 1024 * 1024) throw new Error('Git metadata exceeded the size limit');
+          parts.push(chunk);
+        }
+        return Buffer.concat(parts, bytes).toString('utf8');
+      },
+      signal,
+    );
+  }
   return diffConcurrency.run(async () => {
     const { stdout } = await execFileAsync('git', gitArgs(repoPath, args), {
       maxBuffer: 64 * 1024 * 1024,
-      env: gitEnv,
+      env: gitEnv(),
     });
     return stdout;
   });
 }
 
-async function tryRunGit(repoPath: string, args: string[]): Promise<string | null> {
+async function tryRunGit(
+  repoPath: string,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<string | null> {
   try {
-    return await runGit(repoPath, args);
+    return await runGit(repoPath, args, signal);
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }
 
-async function streamGitPatch(
+export async function withGitOutput<T>(
   repoPath: string,
   args: string[],
-  identity: readonly unknown[],
-  binary: boolean,
-  limit?: PatchLimit,
+  read: (stdout: AsyncIterable<Buffer>) => Promise<T>,
   signal?: AbortSignal,
 ) {
   return diffConcurrency.run(async () => {
     signal?.throwIfAborted();
     const child = spawn('git', gitArgs(repoPath, args), {
-      env: gitEnv,
+      env: gitEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
       signal,
+      killSignal: 'SIGKILL',
     });
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => {
@@ -100,20 +125,39 @@ async function streamGitPatch(
       child.on('close', resolve);
     });
     try {
-      const result = await computeCanonicalFileFingerprint(child.stdout, identity, {
-        binary,
-        patch: true,
-        limit,
-      });
+      const result = await read(child.stdout);
+      if (child.exitCode === null && child.signalCode === null && !child.stdout.readableEnded) {
+        child.kill('SIGKILL');
+        await closed;
+        signal?.throwIfAborted();
+        return result;
+      }
       const code = await closed;
+      signal?.throwIfAborted();
       if (spawnError) throw spawnError;
       if (code !== 0) throw new Error(stderr || `git exited with code ${code}`);
       return result;
     } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await closed;
     }
-  });
+  }, signal);
+}
+
+async function streamGitPatch(
+  repoPath: string,
+  args: string[],
+  identity: readonly unknown[],
+  binary: boolean,
+  limit?: PatchLimit,
+  signal?: AbortSignal,
+) {
+  return withGitOutput(
+    repoPath,
+    args,
+    (stdout) => computeCanonicalFileFingerprint(stdout, identity, { binary, patch: true, limit }),
+    signal,
+  );
 }
 
 export interface ResolvedBaseRef {
@@ -126,8 +170,10 @@ export interface ResolvedBaseRef {
 export async function resolveBaseRef(
   repoPath: string,
   currentBranch: string,
+  signal?: AbortSignal,
 ): Promise<ResolvedBaseRef> {
-  const headOut = await tryRunGit(repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const run = (args: string[]) => tryRunGit(repoPath, args, signal);
+  const headOut = await run(['rev-parse', '--verify', '--quiet', 'HEAD']);
   const headSha = headOut?.trim() || null;
   if (!headSha) {
     return { baseRef: null, mergeBase: null, headSha: null, mergedIntoBase: false };
@@ -136,10 +182,10 @@ export async function resolveBaseRef(
   for (const ref of BASE_REF_CANDIDATES) {
     // If we are literally on local `release`/`main`/`master`, prefer `origin/<branch>` first
     // (which comes earlier in BASE_REF_CANDIDATES anyway).
-    const refShaOut = await tryRunGit(repoPath, ['rev-parse', '--verify', '--quiet', ref]);
+    const refShaOut = await run(['rev-parse', '--verify', '--quiet', ref]);
     if (!refShaOut) continue;
 
-    const mbOut = await tryRunGit(repoPath, ['merge-base', 'HEAD', ref]);
+    const mbOut = await run(['merge-base', 'HEAD', ref]);
     const mb = mbOut?.trim();
     if (!mb) continue;
 
@@ -151,13 +197,7 @@ export async function resolveBaseRef(
     // Check whether HEAD lies on `ref`'s first-parent mainline (truly 0 commits on branch)
     // OR whether the feature branch was already merged into `ref` via a merge commit!
     if (ref !== currentBranch) {
-      const firstParentsOut = await tryRunGit(repoPath, [
-        'rev-list',
-        '--first-parent',
-        '-n',
-        '300',
-        ref,
-      ]);
+      const firstParentsOut = await run(['rev-list', '--first-parent', '-n', '300', ref]);
       const firstParents = new Set(
         (firstParentsOut || '')
           .split('\n')
@@ -170,16 +210,9 @@ export async function resolveBaseRef(
         // 1. Check local counterpart (e.g. `release` when `ref` is `origin/release`)
         if (ref.startsWith('origin/')) {
           const localCounterpart = ref.slice('origin/'.length);
-          const localExists = await tryRunGit(repoPath, [
-            'rev-parse',
-            '--verify',
-            '--quiet',
-            localCounterpart,
-          ]);
+          const localExists = await run(['rev-parse', '--verify', '--quiet', localCounterpart]);
           if (localExists) {
-            const localMb = (
-              await tryRunGit(repoPath, ['merge-base', 'HEAD', localCounterpart])
-            )?.trim();
+            const localMb = (await run(['merge-base', 'HEAD', localCounterpart]))?.trim();
             if (localMb && localMb !== headSha) {
               return {
                 baseRef: localCounterpart,
@@ -192,7 +225,7 @@ export async function resolveBaseRef(
         }
 
         // 2. Fallback: find the first-parent merge commit on `ref` that merged HEAD
-        const mergeChainOut = await tryRunGit(repoPath, [
+        const mergeChainOut = await run([
           'rev-list',
           '--ancestry-path',
           '--merges',
@@ -205,9 +238,7 @@ export async function resolveBaseRef(
           .filter(Boolean);
         const earliestMerge = mergeCommits[mergeCommits.length - 1];
         if (earliestMerge) {
-          const forkMb = (
-            await tryRunGit(repoPath, ['merge-base', 'HEAD', `${earliestMerge}^1`])
-          )?.trim();
+          const forkMb = (await run(['merge-base', 'HEAD', `${earliestMerge}^1`]))?.trim();
           if (forkMb && forkMb !== headSha) {
             return {
               baseRef: ref,
@@ -235,7 +266,7 @@ interface GitFileStat {
   isBinary: boolean;
 }
 
-function mapGitStatusCode(code: string): FileChangeStatus {
+export function mapGitStatusCode(code: string): FileChangeStatus {
   const ch = code.charAt(0).toUpperCase();
   switch (ch) {
     case 'A':
@@ -360,7 +391,7 @@ function isBinaryBuffer(buf: Buffer): boolean {
   return false;
 }
 
-function assertSafeRepoPath(repoPath: string, relPath: string): string {
+export function assertSafeRepoPath(repoPath: string, relPath: string): string {
   const resolvedRepo = path.resolve(repoPath);
   const resolvedTarget = path.resolve(resolvedRepo, relPath);
   if (resolvedTarget !== resolvedRepo && !resolvedTarget.startsWith(resolvedRepo + path.sep)) {
@@ -374,7 +405,7 @@ type SafeDiskLocation =
   | { kind: 'symlink'; target: string; buf: Buffer; size: number }
   | { kind: 'file'; realTarget: string; size: number };
 
-function isWithinRealRoot(realRoot: string, candidate: string): boolean {
+export function isWithinRealRoot(realRoot: string, candidate: string): boolean {
   return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
 }
 
@@ -403,7 +434,7 @@ async function inspectRepoDiskEntry(repoPath: string, relPath: string): Promise<
   return { kind: 'file', realTarget, size: lstat.size };
 }
 
-function openRepoFile(realTarget: string) {
+export function openRepoFile(realTarget: string) {
   return fs.open(
     realTarget,
     fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
@@ -429,10 +460,11 @@ async function readSafeRepoDiskEntry(repoPath: string, relPath: string, maxBytes
   }
 }
 
-async function getDiffTargetForScope(
+export async function getDiffTargetForScope(
   repoPath: string,
   scope: DiffScope,
   currentBranch: string,
+  signal?: AbortSignal,
 ): Promise<{
   diffTarget: string;
   baseRef: string | null;
@@ -440,8 +472,9 @@ async function getDiffTargetForScope(
   mergedIntoBase: boolean;
   committedCount: number;
 }> {
+  const run = (args: string[]) => tryRunGit(repoPath, args, signal);
   if (scope === 'branch') {
-    const resolved = await resolveBaseRef(repoPath, currentBranch);
+    const resolved = await resolveBaseRef(repoPath, currentBranch, signal);
     if (!resolved.headSha) {
       return {
         diffTarget: EMPTY_TREE_SHA,
@@ -454,11 +487,7 @@ async function getDiffTargetForScope(
     const diffTarget = resolved.mergeBase || resolved.headSha;
     let committedCount = 0;
     if (resolved.mergeBase && resolved.mergeBase !== resolved.headSha) {
-      const cntOut = await tryRunGit(repoPath, [
-        'rev-list',
-        '--count',
-        `${resolved.mergeBase}..HEAD`,
-      ]);
+      const cntOut = await run(['rev-list', '--count', `${resolved.mergeBase}..HEAD`]);
       committedCount = Number.parseInt((cntOut || '0').trim(), 10) || 0;
     }
     return {
@@ -471,7 +500,7 @@ async function getDiffTargetForScope(
   }
 
   // scope === 'uncommitted'
-  const headOut = await tryRunGit(repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const headOut = await run(['rev-parse', '--verify', '--quiet', 'HEAD']);
   const headSha = headOut?.trim() || null;
   return {
     diffTarget: headSha ?? EMPTY_TREE_SHA,
@@ -500,7 +529,7 @@ interface FileMeta {
   untracked?: UntrackedEntry;
 }
 
-function diffArgs(target: string, ...args: string[]) {
+export function diffArgs(target: string, ...args: string[]) {
   return [
     'diff',
     '--no-color',

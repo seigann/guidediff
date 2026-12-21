@@ -187,6 +187,12 @@ export function buildDiffUnsafeCSS(params: {
       background-color: ${selLineBg} !important;
     }
 
+    [data-line][data-search-hit] { box-shadow: inset 2px 0 #b88a26; }
+    ::highlight(guidediff-search-hit) {
+      color: #1e1e1e;
+      background-color: #f8df8b;
+    }
+
     /* Jump-to-line flash animation */
     @keyframes vsLineFlash {
       0% { background-color: ${flashBg}; }

@@ -4,6 +4,7 @@ import {
   Columns2,
   Eye,
   EyeOff,
+  FileSearch,
   Languages,
   Moon,
   PanelLeft,
@@ -54,6 +55,7 @@ interface TopBarProps {
   onToggleSidebar: () => void;
   onToggleOnlyUnviewed: () => void;
   onToggleRightDrawer: () => void;
+  onOpenCodeSearch: () => void;
   onOpenQuickOpen: () => void;
   onSelectWorkspace: (wsPath: string) => void;
   onToggleCollapseAll: () => void;
@@ -88,6 +90,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleSidebar,
   onToggleOnlyUnviewed,
   onToggleRightDrawer,
+  onOpenCodeSearch,
   onOpenQuickOpen,
   onSelectWorkspace,
   onToggleCollapseAll,
@@ -171,12 +174,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             className="vs-icon-btn"
+            onClick={onOpenCodeSearch}
+            title={t('search.workspaceShortcut')}
+            aria-label={t('search.workspaceShortcut')}
+            data-testid="code-search-btn"
+          >
+            <Search size={14} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            className="vs-icon-btn"
             onClick={onOpenQuickOpen}
             title={t('topbar.quickOpenTitle')}
             aria-label={t('topbar.quickOpenTitle')}
             data-testid="quick-open-btn"
           >
-            <Search size={14} strokeWidth={1.5} />
+            <FileSearch size={14} strokeWidth={1.5} />
           </button>
 
           <button

@@ -585,3 +585,22 @@
   color: var(--vs-fg-dim);
   font-size: 12px;
 }
+
+.vs-file-find {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--vs-border);
+}
+
+.vs-file-find input {
+  width: min(275px, 100%);
+}
+
+.vs-file-find output {
+  color: var(--vs-fg-muted);
+  font-size: 11px;
+}

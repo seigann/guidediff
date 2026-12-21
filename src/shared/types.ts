@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 
 export type DiffScope = 'branch' | 'uncommitted';
 export type StreamMode = 'guide' | 'all';
@@ -238,6 +238,7 @@ export interface WorkspaceReviewResponse {
   workspace: WorkspaceTopology;
   scope: DiffScope;
   generatedAt: string;
+  searchSnapshotDigest?: string;
   orcaAvailable: boolean;
   cliBin?: string;
   repos: RepoDiffSummary[];

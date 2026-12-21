@@ -23,6 +23,7 @@ import { DiffMinimap } from '../DiffMinimap.js';
 import type { FlashLineTarget } from '../diff/types.js';
 import { FileHeaderBar } from '../FileHeaderBar.js';
 import { GuideRequestPanel } from '../GuideRequestPanel.js';
+import { FileFindBar } from '../search/FileFindBar.js';
 import { type ChapterDisplayEntry, ChapterSection } from './ChapterSection.js';
 import { FileDiffBody, FileDiffCard } from './FileDiffCard.js';
 import { GuideOverviewBanner } from './GuideOverviewBanner.js';
@@ -56,6 +57,9 @@ interface DiffCanvasProps {
   jumpNonce: number;
   jumpTarget: { kind: 'file' | 'chapter'; id: string } | null;
   flashLineTarget: FlashLineTarget | null;
+  findFocus: number;
+  onFindTarget: (target: FlashLineTarget | null) => void;
+  onCloseFind: () => void;
   canvasContainerRef?: React.RefObject<HTMLElement | null>;
   onChangeGuideReadingMode: (mode: GuideReadingMode) => void;
   onSelectChapter: (chapterId: string) => void;
@@ -115,6 +119,9 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
   jumpNonce,
   jumpTarget,
   flashLineTarget,
+  findFocus,
+  onFindTarget,
+  onCloseFind,
   canvasContainerRef,
   onChangeGuideReadingMode,
   onSelectChapter,
@@ -322,25 +329,86 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
     }
   }, [focusedFileId, streamKey]);
 
+  const jumpRepo =
+    jumpTarget?.kind === 'file' ? allFilesById.get(jumpTarget.id)?.repoId : undefined;
+  const preciseJump =
+    jumpTarget?.kind === 'file' &&
+    flashLineTarget?.fileId === jumpTarget.id &&
+    flashLineTarget.search?.source === 'workspace';
+  const jumpRepoClosed = Boolean(jumpRepo && collapsedRepos[jumpRepo]);
   useEffect(() => {
     if (!jumpTarget || jumpNonce === 0 || focusedFileId !== null) return;
+    if (jumpRepo && jumpRepoClosed) {
+      setCollapsedRepos((previous) => ({ ...previous, [jumpRepo]: false }));
+      return;
+    }
     suppressAutoMarkUntilRef.current = Date.now() + 900;
-    requestAnimationFrame(() => {
+    let frame = 0;
+    let retry = 0;
+    let stable = 0;
+    const scroll = streamScrollRef.current;
+
+    const jump = (attempt: number) => {
       if (
         jumpTarget.kind === 'chapter' &&
         streamMode === 'guide' &&
         guideReadingMode === 'chapter'
       ) {
-        if (streamScrollRef.current) streamScrollRef.current.scrollTop = 0;
+        if (scroll) scroll.scrollTop = 0;
         return;
       }
       const node =
         jumpTarget.kind === 'chapter'
           ? chapterNodesRef.current.get(jumpTarget.id)
           : sectionNodesRef.current.get(jumpTarget.id);
-      node?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-  }, [jumpTarget, jumpNonce, focusedFileId, streamMode, guideReadingMode]);
+      if (!preciseJump) {
+        node?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      if (!scroll) return;
+
+      // Recheck the destination while neighboring lazy cards resize. The
+      // numbered row takes over anchoring once Pierre has painted it.
+      const viewport = scroll.getBoundingClientRect();
+      const row = node
+        ?.querySelector('diffs-container')
+        ?.shadowRoot?.querySelector('[data-search-hit]');
+      const rect = (row ?? node)?.getBoundingClientRect();
+      const visible = Boolean(rect && rect.bottom > viewport.top && rect.top < viewport.bottom);
+      if (attempt === 0 || !visible) {
+        (row ?? node)?.scrollIntoView({ behavior: 'instant', block: row ? 'center' : 'start' });
+        if (node) rememberAnchor(jumpTarget.id, scroll.scrollTop);
+      }
+      stable = row && visible ? stable + 1 : 0;
+      if (stable < 3 && attempt < 25) retry = window.setTimeout(() => jump(attempt + 1), 50);
+    };
+
+    const cancel = () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(retry);
+    };
+    if (preciseJump) {
+      scroll?.addEventListener('wheel', cancel, { once: true, passive: true });
+      scroll?.addEventListener('touchstart', cancel, { once: true, passive: true });
+    }
+    frame = requestAnimationFrame(() => jump(0));
+    return () => {
+      cancel();
+      scroll?.removeEventListener('wheel', cancel);
+      scroll?.removeEventListener('touchstart', cancel);
+    };
+  }, [
+    jumpTarget,
+    jumpNonce,
+    focusedFileId,
+    streamMode,
+    guideReadingMode,
+    jumpRepo,
+    jumpRepoClosed,
+    preciseJump,
+    sectionNodesRef,
+    rememberAnchor,
+  ]);
 
   const focusedFile = focusedFileId ? (allFilesById.get(focusedFileId) ?? null) : null;
   const focusedMode: FocusedFileViewMode = focusedFile
@@ -508,6 +576,17 @@ export const DiffCanvas: React.FC<DiffCanvasProps> = ({
             }}
             onAddFileComment={() => onTriggerFileComment(focusedFile.id)}
           />
+          {findFocus > 0 && (
+            <FileFindBar
+              key={focusedFile.id}
+              rootRef={canvasContainerRef}
+              fileId={focusedFile.id}
+              view={focusedMode}
+              focusNonce={findFocus}
+              onTarget={onFindTarget}
+              onClose={onCloseFind}
+            />
+          )}
           <div className="vs-diff-area">
             <FileDiffBody
               file={focusedFile}

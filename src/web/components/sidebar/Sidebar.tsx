@@ -23,6 +23,7 @@ import { FileTreeList, type RepoTreeEntry } from './FileTreeList.js';
 import { ListOptionsPopover } from './ListOptionsPopover.js';
 
 interface SidebarProps {
+  panelTabs?: React.ReactNode;
   topology: WorkspaceTopology;
   repos: RepoDiffSummary[];
   comments: ReviewComment[];
@@ -49,6 +50,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  panelTabs,
   topology,
   repos,
   comments,
@@ -164,6 +166,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside className="vs-sidebar" data-testid="sidebar">
+      {panelTabs}
       <div className="vs-sb-top">
         <div className="vs-scope-tabs" role="group" aria-label={t('sidebar.scopeAriaLabel')}>
           <button

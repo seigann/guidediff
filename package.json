@@ -1,6 +1,6 @@
 {
   "name": "guidediff",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "MIT",
   "description": "Local read-only multi-repo diff and guided pair-review desk for coding agents, with built-in Orca integration.",
   "packageManager": "pnpm@9.15.9",

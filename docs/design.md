@@ -1,6 +1,6 @@
 # GuideDiff 设计文档
 
-> 当前版本：`v0.5.0`（VS Code Modern 深浅双主题 + 通用 Coding Agent 审码内核 + 内置 Orca 自动探测增强 + 按需 `Pair` 伴生审码闭环）｜ 代表场景：`/workspace/tasks/feat-cross-repo`（多仓工作区，含 `ui-core` 与 `web-app`）
+> 当前版本：`v0.6.0`（大改动审阅、评论归档与受控代码搜索）｜ 代表场景：`/workspace/tasks/feat-cross-repo`（多仓工作区，含 `ui-core` 与 `web-app`）
 
 ## 1. 核心理念与护栏
 
@@ -20,6 +20,10 @@
 - **分文件原子持久化（`src/server/stateStore.ts`）**：`workspaces/<hash>.json`（`viewed` + `comments`）与 `guides/<hash>.<scope>.json` 物理分离，由 `enqueueWrite()` 按文件串行队列与 `atomicWriteJson` 原子重命名保证并发零覆盖。
 - **单源强校验与实时对账（`src/server/guide.ts`）**：不暴露 HTTP `PUT/DELETE /api/guide`；CLI `guide put` 校验 `snapshotDigest` 与 100% 文件集合划分，每次 `GET /api/review` 由 `reconcileGuide()` 实时计算 `fresh`/`modified`/`removed`/`addedFiles`。
 - **路径规范化与跨机器 CLI 解析（`src/server/workspace.ts`、`src/shared/guideFormat.ts`）**：工作区路径统一经 `realpathSync` 规范化并拒绝子目录和控制字符；`src/shared/guideFormat.ts` 保持浏览器安全（不引入 `node:os`），服务端通过 `resolveInstalledCliBin()`（`GUIDEDIFF_CLI_BIN` → `~/.local/bin/guidediff` → `guidediff`）经 `/api/review` 与 `/api/health` 下发给前端。
+
+- **差异身份与显示预算**：列表、按需详情和投递共用规范单文件指纹。前端仅挂载视区及其附近的差异，保留编辑草稿与展开上下文。自动已阅须有真实视口渲染凭据。
+- **评论归档**：评论按 scope 隔离，只有显式解决或批量确认才能进入历史。投递成功回写发前冻结的快照与文件指纹。清理历史校验精确 ID、scope 和评论版本。
+- **只读代码搜索**：文件范围来自当前变更清单。字面量搜索受字节、并发和时间预算限制，随响应断开取消。结果以快照版本和带侧别的行坐标导航。
 
 ## 3. `v0.4.0` 能力规格
 
@@ -71,6 +75,6 @@
 
 - **`v0.1–v0.3`**：单/多仓只读 Diff、`Viewed` 指纹追踪、批注去重投递、聚焦标签与键盘流、CLI 单源 `Guide` 强校验与漂移对账。
 - **`v0.4.0`**：更名为 `guidediff`、单仓双态（通用 Coding Agent + 内置 Orca 自动探测增强）、`ownerSessionId` 归属与三级预选、严格同源与服务端反查、`[guidediff-pair]` 同轮同步与内置技能。
-- **`v0.5.0`（当前）**：VS Code Modern 深浅双主题（`dark-plus` / `light-plus`）、中英双语 Web 国际化（`i18next` + `react-i18next`，自动语言识别与顶栏切换）、按章聚焦 / 全量流双阅读模式、双栏分侧行级批注与意图标签（`[必改]` / `[建议]` / `[疑问]` 兼容英文别名）、单栏选区锁定与右键批注菜单、底部状态栏与批注跳转定位高亮。
-- **`v0.6`（计划）**：`Since Last Review` 轮次增量复审，聚焦上轮批注投递后的增量 Diff；长期严守「三不做」低维护封顶。
+- **`v0.5.0`**：VS Code Modern 深浅双主题（`dark-plus` / `light-plus`）、中英双语 Web 国际化（`i18next` + `react-i18next`，自动语言识别与顶栏切换）、按章聚焦 / 全量流双阅读模式、双栏分侧行级批注与意图标签（`[必改]` / `[建议]` / `[疑问]` 兼容英文别名）、单栏选区锁定与右键批注菜单、底部状态栏与批注跳转定位高亮。
+- **`v0.6.0`（当前）**：全局差异预算与视区挂载，已发评论待复核与历史归档，工作区差异和全文搜索，聚焦 Tab 内查找。
 - **验收门禁**：`pnpm check && pnpm build` 全绿 + 双模式（有 Orca / 无 Orca）无头浏览器实测 0 console/page 错误 + 全仓隐私扫描 0 命中。

@@ -1,15 +1,18 @@
 import { WorkerPoolContextProvider } from '@pierre/diffs/react';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { getUnsentComments } from '../shared/commentFormat.js';
 import type { DiffFileSummary } from '../shared/types.js';
 import { DiffCanvas } from './components/DiffCanvas.js';
+import type { FlashLineTarget } from './components/diff/types.js';
 import { QuickOpenModal } from './components/QuickOpenModal.js';
 import { RightDrawer } from './components/RightDrawer.js';
 import { Sidebar } from './components/Sidebar.js';
 import { StatusBar } from './components/StatusBar.js';
+import { revealSearchMatch } from './components/search/revealSearchMatch.js';
+import { SearchPanelTabs, WorkspaceSearch } from './components/search/WorkspaceSearch.js';
 import { TopBar } from './components/TopBar.js';
 import { createDiffWorker } from './diffWorker.js';
 import { CommentLifecycleContext, useCommentLifecycle } from './hooks/useCommentLifecycle.js';
@@ -171,6 +174,34 @@ export const App: React.FC = () => {
     [t],
   );
 
+  const [codeSearchOpen, setCodeSearchOpen] = useState(false);
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [findFocus, setFindFocus] = useState(0);
+
+  const openSearch = useCallback((focused: boolean) => {
+    if (focused) setFindFocus((previous) => previous + 1);
+    else {
+      useReviewStore.getState().setSidebarOpen(true);
+      setCodeSearchOpen(true);
+      setSearchFocus((previous) => previous + 1);
+    }
+  }, []);
+  const setFindTarget = useCallback((target: FlashLineTarget | null) => {
+    useReviewStore.setState((state) =>
+      target || state.flashLineTarget?.search?.source === 'file'
+        ? { flashLineTarget: target }
+        : state,
+    );
+  }, []);
+  const closeFind = useCallback(() => {
+    setFindFocus(0);
+    setFindTarget(null);
+  }, [setFindTarget]);
+  useEffect(() => {
+    if (!store.focusedFileId) closeFind();
+  }, [store.focusedFileId, closeFind]);
+  const searchTabs = <SearchPanelTabs active={codeSearchOpen} onChange={setCodeSearchOpen} />;
+
   useKeyboardShortcuts({
     orderedVisibleFiles,
     fileById,
@@ -178,6 +209,8 @@ export const App: React.FC = () => {
     autoMarkViewed: prefs.list.autoMarkViewed,
     canvasContainerRef,
     onCopyText: (text) => void copyTextToClipboard(text),
+    onOpenSearch: openSearch,
+    onCloseFind: closeFind,
   });
 
   const autoMarkViewedFile = useCallback(
@@ -233,6 +266,7 @@ export const App: React.FC = () => {
           onToggleSidebar={store.toggleSidebar}
           onToggleOnlyUnviewed={store.toggleOnlyUnviewed}
           onToggleRightDrawer={store.toggleRightDrawer}
+          onOpenCodeSearch={() => openSearch(false)}
           onOpenQuickOpen={() => store.setQuickOpenOpen(true)}
           onSelectWorkspace={store.selectWorkspace}
           onToggleCollapseAll={() => store.toggleCollapseAll(allCollapsed)}
@@ -270,39 +304,54 @@ export const App: React.FC = () => {
           </div>
         ) : (
           <div className={`vs-workbench ${store.sidebarOpen ? '' : 'sidebar-collapsed'}`}>
-            {store.sidebarOpen && (
-              <Sidebar
-                topology={store.review.workspace}
-                repos={store.review.repos}
-                comments={lifecycle.active}
-                scope={store.scope}
-                streamMode={store.streamMode}
-                guide={store.review.guide}
-                guideReadingMode={prefs.guideReadingMode}
-                activeChapterId={store.activeChapterId ?? navigableGuideChapterIds[0] ?? null}
-                orcaAvailable={store.review.orcaAvailable}
-                activeFileId={store.activeFileId}
-                onlyUnviewed={store.onlyUnviewed}
-                mutationsDisabled={mutationsDisabled}
-                listOptions={prefs.list}
-                expandedTreeChapters={store.expandedTreeChapters}
-                onChangeScope={store.changeScope}
-                onToggleOnlyUnviewed={store.toggleOnlyUnviewed}
-                onUpdateListOptions={updateList}
-                onSelectFile={(id) => store.openFocusedTab(id, prefs.list.autoMarkViewed)}
-                onSelectFileInGuide={(id, chapterId) =>
-                  store.selectFileInGuide(id, chapterId, prefs.list.autoMarkViewed)
-                }
-                onClickGuideChapter={(id) =>
-                  store.clickGuideChapter(id, prefs.guideReadingMode, prefs.list.autoMarkViewed)
-                }
-                onToggleGuideChapterTree={store.toggleGuideChapterTree}
-                onSwitchToAllChanges={() =>
-                  store.selectStreamMode('all', prefs.list.autoMarkViewed)
-                }
-                onToggleViewed={(f) => void store.toggleViewed(f)}
-              />
-            )}
+            {store.sidebarOpen &&
+              (codeSearchOpen ? (
+                <WorkspaceSearch
+                  tabs={searchTabs}
+                  ws={effectiveWs}
+                  scope={store.scope}
+                  snapshotDigest={mutationsDisabled ? undefined : store.review.searchSnapshotDigest}
+                  files={store.review.summary.totalFiles}
+                  focusNonce={searchFocus}
+                  onSelect={(...args) => {
+                    closeFind();
+                    return revealSearchMatch(...args, prefs.list.autoMarkViewed);
+                  }}
+                />
+              ) : (
+                <Sidebar
+                  panelTabs={searchTabs}
+                  topology={store.review.workspace}
+                  repos={store.review.repos}
+                  comments={lifecycle.active}
+                  scope={store.scope}
+                  streamMode={store.streamMode}
+                  guide={store.review.guide}
+                  guideReadingMode={prefs.guideReadingMode}
+                  activeChapterId={store.activeChapterId ?? navigableGuideChapterIds[0] ?? null}
+                  orcaAvailable={store.review.orcaAvailable}
+                  activeFileId={store.activeFileId}
+                  onlyUnviewed={store.onlyUnviewed}
+                  mutationsDisabled={mutationsDisabled}
+                  listOptions={prefs.list}
+                  expandedTreeChapters={store.expandedTreeChapters}
+                  onChangeScope={store.changeScope}
+                  onToggleOnlyUnviewed={store.toggleOnlyUnviewed}
+                  onUpdateListOptions={updateList}
+                  onSelectFile={(id) => store.openFocusedTab(id, prefs.list.autoMarkViewed)}
+                  onSelectFileInGuide={(id, chapterId) =>
+                    store.selectFileInGuide(id, chapterId, prefs.list.autoMarkViewed)
+                  }
+                  onClickGuideChapter={(id) =>
+                    store.clickGuideChapter(id, prefs.guideReadingMode, prefs.list.autoMarkViewed)
+                  }
+                  onToggleGuideChapterTree={store.toggleGuideChapterTree}
+                  onSwitchToAllChanges={() =>
+                    store.selectStreamMode('all', prefs.list.autoMarkViewed)
+                  }
+                  onToggleViewed={(f) => void store.toggleViewed(f)}
+                />
+              ))}
 
             <DiffCanvas
               workspaceRoot={effectiveWs}
@@ -332,6 +381,9 @@ export const App: React.FC = () => {
               jumpNonce={store.jumpState.nonce}
               jumpTarget={store.jumpState.target}
               flashLineTarget={store.flashLineTarget}
+              findFocus={findFocus}
+              onFindTarget={setFindTarget}
+              onCloseFind={closeFind}
               canvasContainerRef={canvasContainerRef}
               onChangeGuideReadingMode={setGuideReadingMode}
               onSelectChapter={(id) =>

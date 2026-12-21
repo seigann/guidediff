@@ -136,3 +136,25 @@ export function parseRequestBody<T>(schema: z.ZodType<T>, raw: unknown): T {
   }
   return result.data;
 }
+
+export const searchQuerySchema = z.strictObject({
+  ws: z.string().trim().min(1),
+  scope: diffScopeSchema,
+  q: z.string().trim().min(1).max(200),
+  mode: z.enum(['diff', 'files']).default('diff'),
+  caseSensitive: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  fileId: z.string().min(1).max(8192).optional(),
+  limit: z
+    .string()
+    .regex(/^\d{1,3}$/)
+    .default('300')
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(500)),
+  snapshotDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});

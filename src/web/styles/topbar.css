@@ -289,13 +289,15 @@
   width: 340px;
 }
 .ws-popover-form {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
   margin-bottom: 8px;
 }
-.ws-popover-form .text-input {
-  flex: 1;
-  min-width: 0;
+.ws-popover-form label {
+  grid-column: 1 / -1;
+  color: var(--vs-fg-muted);
+  font-size: 11px;
 }
 .ws-list {
   max-height: 280px;

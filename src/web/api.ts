@@ -1,3 +1,4 @@
+import type { SearchMode, SearchResponse } from '../shared/codeSearch.js';
 import type {
   CommentAction,
   CommentBatchAction,
@@ -175,4 +176,31 @@ export function requestReviewGuide(req: GuideRequestPayload): Promise<GuideReque
     method: 'POST',
     body: JSON.stringify(req),
   });
+}
+
+export function fetchCodeSearch(
+  params: {
+    ws: string;
+    scope: DiffScope;
+    q: string;
+    mode: SearchMode;
+    caseSensitive: boolean;
+    snapshotDigest: string;
+    fileId?: string;
+    limit?: number;
+  },
+  signal: AbortSignal,
+): Promise<SearchResponse> {
+  const { ws, scope, q, mode, caseSensitive, snapshotDigest, fileId, limit } = params;
+  const query = new URLSearchParams({
+    ws,
+    scope,
+    q,
+    mode,
+    caseSensitive: String(caseSensitive),
+    snapshotDigest,
+  });
+  if (fileId !== undefined) query.set('fileId', fileId);
+  if (limit !== undefined) query.set('limit', String(limit));
+  return apiFetch('/api/search?' + query, { signal });
 }

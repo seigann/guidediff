@@ -27,6 +27,7 @@ import type { DiffDisplayOptions } from '../../preferences.js';
 import { draftRangeKey, useDiffDraftStore } from '../../store/diffDraftStore.js';
 import { type DiffSurface, useReviewStore } from '../../store/reviewStore.js';
 import { CommentComposer, CommentThread, type HoveredCommentRange } from '../InlineCommentBox.js';
+import { findSearchRow, paintSearchMatch } from '../search/searchDom.js';
 import {
   buildDiffAnnotations,
   buildLineToneMap,
@@ -228,7 +229,7 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
 
   // Handle jump-to-line & flash animation triggered from the right drawer
   useEffect(() => {
-    if (!flashLineTarget || flashLineTarget.fileId !== file.id) return;
+    if (!flashLineTarget || flashLineTarget.search || flashLineTarget.fileId !== file.id) return;
     let cancelled = false;
     let cleanupTimer: number | undefined;
     let retryTimer: number | undefined;
@@ -281,6 +282,53 @@ export const PierreDiffView: React.FC<PierreDiffViewProps> = ({
       if (cleanupTimer !== undefined) window.clearTimeout(cleanupTimer);
     };
   }, [flashLineTarget, file.id, viewMode, diffOptions.diffStyle]);
+
+  useEffect(() => {
+    const target = flashLineTarget;
+    const search = target?.search;
+    if (!target || !search || target.fileId !== file.id || search.view !== viewMode) return;
+    let root: ShadowRoot | null = null;
+    let cleanup: (() => void) | undefined;
+    let timer = 0;
+    let scrolled = false;
+    const observer = new MutationObserver(() => locate());
+    const split = viewMode === 'diff' && diffOptions.diffStyle === 'split';
+
+    function locate(attempt = 0) {
+      const nextRoot = hostWrapRef.current?.querySelector('diffs-container')?.shadowRoot ?? null;
+      if (root !== nextRoot) {
+        observer.disconnect();
+        root = nextRoot;
+        if (root) observer.observe(root, { childList: true, subtree: true });
+      }
+      if (!root || !target || !search) {
+        if (attempt < 30) timer = window.setTimeout(() => locate(attempt + 1), 60);
+        return;
+      }
+      const next = findSearchRow(root, target, split);
+      cleanup?.();
+      if (!next) {
+        cleanup = undefined;
+        return;
+      }
+      if (!scrolled) next.scrollIntoView({ block: 'center', inline: 'nearest' });
+      cleanup = paintSearchMatch(next, search.start, search.end, !scrolled);
+      scrolled = true;
+    }
+
+    locate();
+    const deadline = window.setTimeout(() => {
+      if (!scrolled && search.source === 'workspace') {
+        useReviewStore.getState().showToast(t('search.unreachable'), true);
+      }
+    }, 2000);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.clearTimeout(deadline);
+      cleanup?.();
+    };
+  }, [flashLineTarget, file.id, viewMode, diffOptions.diffStyle, t]);
 
   const unsafeCSS = useMemo(
     () =>

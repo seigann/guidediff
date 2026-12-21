@@ -43,7 +43,8 @@ export const WorkspaceSelector: React.FC<WorkspaceSelectorProps> = ({
         type="button"
         className="vs-ws-trigger"
         onClick={onToggle}
-        title={currentWsPath || t('topbar.selectWorkspaceTooltip')}
+        title={t('topbar.selectWorkspaceTooltip')}
+        aria-label={t('topbar.selectWorkspaceTooltip')}
         data-testid="workspace-switcher-btn"
       >
         <span className="vs-ws-label">
@@ -55,8 +56,10 @@ export const WorkspaceSelector: React.FC<WorkspaceSelectorProps> = ({
       {open && (
         <div className="popover ws-popover" data-testid="workspace-popover">
           <form className="ws-popover-form" onSubmit={handleCustomSubmit}>
+            <label htmlFor="workspace-local-path">{t('search.openLocalPath')}</label>
             <input
               type="text"
+              id="workspace-local-path"
               className="text-input"
               placeholder={t('topbar.customPathPlaceholder')}
               value={customPath}

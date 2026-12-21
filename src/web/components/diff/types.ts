@@ -11,6 +11,13 @@ export interface FlashLineTarget {
   fileId: string;
   side: CommentSide;
   line: number;
+  search?: {
+    kind: 'change-addition' | 'change-deletion' | 'context' | 'context-expanded';
+    start: number;
+    end: number;
+    view: 'diff' | 'current' | 'original';
+    source: 'file' | 'workspace';
+  };
   nonce: number;
 }
 

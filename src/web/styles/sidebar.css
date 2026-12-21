@@ -442,3 +442,93 @@
   line-height: 1.55;
   color: var(--vs-fg-dim);
 }
+
+.vs-search-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--vs-border);
+}
+
+.vs-search-tabs [aria-pressed="true"],
+.vs-search-options [aria-pressed="true"] {
+  background: var(--vs-hover);
+  color: var(--vs-fg-bright);
+}
+
+.vs-search-controls {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+}
+
+.vs-search-options {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vs-search-options select {
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: var(--vs-editor-bg);
+  border: 1px solid var(--vs-border);
+}
+
+.vs-search-status {
+  color: var(--vs-fg-muted);
+  font-size: 11px;
+}
+
+.vs-search-results {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.vs-search-group > h3 {
+  margin: 0;
+  padding: 5px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.vs-search-result {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px 3px 13px;
+  background: transparent;
+  border: 0;
+  text-align: start;
+  color: inherit;
+  cursor: pointer;
+}
+
+.vs-search-result:hover,
+.vs-search-result:focus-visible {
+  background: var(--vs-hover);
+}
+
+.vs-search-coordinate {
+  color: var(--vs-fg-muted);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.vs-search-result code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.vs-search-result mark {
+  color: #1e1e1e;
+  background: #f8df8b;
+}

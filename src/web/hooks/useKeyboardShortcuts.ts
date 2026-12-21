@@ -10,6 +10,8 @@ interface UseKeyboardShortcutsOptions {
   unsentComments: ReviewComment[];
   autoMarkViewed: boolean;
   canvasContainerRef: React.RefObject<HTMLElement | null>;
+  onOpenSearch: (focused: boolean) => void;
+  onCloseFind: () => void;
   onCopyText: (text: string) => void;
 }
 
@@ -19,6 +21,8 @@ export function useKeyboardShortcuts({
   unsentComments,
   autoMarkViewed,
   canvasContainerRef,
+  onOpenSearch,
+  onCloseFind,
   onCopyText,
 }: UseKeyboardShortcutsOptions): void {
   const handleNavigateHunk = useCallback(
@@ -68,6 +72,11 @@ export function useKeyboardShortcuts({
       const keyLower = e.key.toLowerCase();
 
       if (mod && !e.altKey) {
+        if (keyLower === 'f') {
+          e.preventDefault();
+          onOpenSearch(!e.shiftKey && state.focusedFileId !== null);
+          return;
+        }
         if (keyLower === 'p') {
           e.preventDefault();
           state.toggleQuickOpen();
@@ -105,6 +114,7 @@ export function useKeyboardShortcuts({
 
       if (e.key === 'Escape') {
         if (state.quickOpenOpen) state.setQuickOpenOpen(false);
+        else if (state.focusedFileId) onCloseFind();
         return;
       }
 
@@ -181,6 +191,8 @@ export function useKeyboardShortcuts({
     unsentComments,
     autoMarkViewed,
     handleNavigateHunk,
+    onOpenSearch,
+    onCloseFind,
     onCopyText,
   ]);
 }

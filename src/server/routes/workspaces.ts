@@ -14,7 +14,9 @@ import {
 } from '../gitDiff.js';
 import { collectWorkspaceScanErrors, reconcileGuide } from '../guide.js';
 import { LOOPBACK_HOST, sendError, sendJson } from '../http/security.js';
-import { parseScope } from '../schemas.js';
+import { parseRequestBody, parseScope, searchQuerySchema } from '../schemas.js';
+import { searchWorkspace } from '../search.js';
+import { getSearchIndex } from '../searchIndex.js';
 import { detectWorkspaceTopology } from '../workspace.js';
 import type { ReviewRouteContext } from './context.js';
 
@@ -64,6 +66,33 @@ export async function handleWorkspaceRoutes(
     return true;
   }
 
+  if (pathname === '/api/search' && method === 'GET') {
+    const { ws, ...query } = parseRequestBody(
+      searchQuerySchema,
+      Object.fromEntries(url.searchParams),
+    );
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(new Error('Search timed out')), 8000);
+    const close = () => {
+      if (!res.writableFinished) controller.abort();
+    };
+    res.on('close', close);
+    try {
+      const topology = await detectWorkspaceTopology(ws);
+      const result = await searchWorkspace(topology, query, controller.signal);
+      if (!res.destroyed) sendJson(res, 200, result);
+    } catch (err) {
+      if (!res.destroyed) {
+        if (controller.signal.aborted) sendError(res, 408, 'Search timed out');
+        else throw err;
+      }
+    } finally {
+      clearTimeout(timeout);
+      res.off('close', close);
+    }
+    return true;
+  }
+
   if (pathname === '/api/review' && method === 'GET') {
     const wsParam = url.searchParams.get('ws') || ctx.defaultWorkspace;
     if (!wsParam) {
@@ -80,6 +109,7 @@ export async function handleWorkspaceRoutes(
     ]);
     const isMultiRepo = topology.mode === 'multi-repo';
 
+    const index = getSearchIndex(topology, scope, AbortSignal.timeout(8000)).catch(() => undefined);
     const repos = await getWorkspaceDiffSummaries({
       members: topology.members,
       isMultiRepo,
@@ -126,6 +156,7 @@ export async function handleWorkspaceRoutes(
       workspace: topology,
       scope,
       generatedAt: new Date().toISOString(),
+      searchSnapshotDigest: (await index)?.snapshotDigest,
       orcaAvailable: ctx.checkOrcaAvailable(),
       cliBin: ctx.getCliBin(),
       repos,
