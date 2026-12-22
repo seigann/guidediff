@@ -1,9 +1,11 @@
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { groupCommitsByTask } from '../../../shared/commitTaskGroup.js';
 import { splitPathParts } from '../../../shared/fileTree.js';
 import {
   type CommitFileSummary,
+  type CommitSummary,
   commitFileId,
   type WorkspaceTopology,
 } from '../../../shared/types.js';
@@ -27,15 +29,18 @@ interface TreeFile extends CommitFileSummary {
 export function CommitTreeList({
   topology,
   query,
+  groupByTaskId = false,
   onSelectWipFile,
 }: {
   topology: WorkspaceTopology;
   query: string;
+  groupByTaskId?: boolean;
   onSelectWipFile: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const state = useReviewStore();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [collapsedTaskGroups, setCollapsedTaskGroups] = useState<Record<string, boolean>>({});
   const filter = state.commitRepoFilter;
   const preview = state.commitPreview;
   const multi = topology.mode === 'multi-repo';
@@ -128,9 +133,18 @@ export function CommitTreeList({
     );
   };
 
-  const commits = orderedCommits(state.commitHistory).filter((commit) =>
-    repoMatches(commit.repoId),
+  const getRepoName = (commit: CommitSummary) =>
+    repos.find((repo) => repo.repoId === commit.repoId)?.repoName ?? commit.repoId;
+  const getFiles = (commit: CommitSummary) =>
+    preview?.id === commitId(commit) && preview.detail ? preview.detail.files : commit.files;
+  const matchesCommit = (commit: CommitSummary) =>
+    matches(`${commit.subject} ${commit.sha} ${getRepoName(commit)}`);
+  const commits = orderedCommits(state.commitHistory).filter(
+    (commit) =>
+      repoMatches(commit.repoId) &&
+      (matchesCommit(commit) || getFiles(commit).some((file) => matches(file.path))),
   );
+  const grouping = groupByTaskId ? groupCommitsByTask(commits) : null;
   const dateFormat = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: 'short',
     timeStyle: 'short',
@@ -142,6 +156,49 @@ export function CommitTreeList({
     }
     state.activateWip();
     useReviewStore.getState().queueWipFile(fileId);
+  };
+
+  const renderCommit = (commit: CommitSummary) => {
+    const id = commitId(commit);
+    const active = preview?.id === id;
+    const subjectMatches = matchesCommit(commit);
+    return item(
+      id,
+      commit.subject || t('commits.untitled'),
+      active,
+      () => void state.activateCommit(commit),
+      (focusedFileId) =>
+        commit.shallowBoundary ? (
+          <div className="commit-tree-hint">{t('commits.shallow')}</div>
+        ) : (
+          <>
+            {renderFiles(
+              getFiles(commit)
+                .filter((file) => subjectMatches || matches(file.path))
+                .map((file) => ({
+                  ...file,
+                  id: commitFileId(commit.repoId, commit.sha, file.path),
+                  repoName: undefined,
+                })),
+              focusedFileId,
+              (fileId) => {
+                if (active && preview.detail) state.selectCommitFile(fileId);
+                else void state.activateCommit(commit, fileId);
+              },
+            )}
+            {commit.filesTruncated && !(active && preview.detail) && (
+              <div className="commit-tree-hint">{t('commits.moreFiles')}</div>
+            )}
+          </>
+        ),
+      <span className="commit-tree-meta">
+        <span className="commit-tree-repo-label">{getRepoName(commit)}</span>
+        <code>{commit.sha.slice(0, 7)}</code>
+        <time title={new Date(commit.committedAtMs).toISOString()}>
+          {dateFormat.format(commit.committedAtMs)}
+        </time>
+      </span>,
+    );
   };
 
   return (
@@ -186,51 +243,38 @@ export function CommitTreeList({
           {t('diffCanvas.filesCount', { count: wip.length })}
         </span>,
       )}
-      {commits.map((commit) => {
-        const id = commitId(commit);
-        const active = preview?.id === id;
-        const repoName =
-          repos.find((repo) => repo.repoId === commit.repoId)?.repoName ?? commit.repoId;
-        const files = active && preview.detail ? preview.detail.files : commit.files;
-        const subjectMatches = matches(`${commit.subject} ${commit.sha} ${repoName}`);
-        const visible = files.filter((file) => subjectMatches || matches(file.path));
-        if (!subjectMatches && visible.length === 0) return null;
-        return item(
-          id,
-          commit.subject || t('commits.untitled'),
-          active,
-          () => void state.activateCommit(commit),
-          (focusedFileId) =>
-            commit.shallowBoundary ? (
-              <div className="commit-tree-hint">{t('commits.shallow')}</div>
-            ) : (
-              <>
-                {renderFiles(
-                  visible.map((file) => ({
-                    ...file,
-                    id: commitFileId(commit.repoId, commit.sha, file.path),
-                    repoName: undefined,
-                  })),
-                  focusedFileId,
-                  (fileId) => {
-                    if (active && preview.detail) state.selectCommitFile(fileId);
-                    else void state.activateCommit(commit, fileId);
-                  },
+      {grouping?.hasTaskGroups
+        ? grouping.groups.map(({ taskId, commits: groupCommits }) => {
+            const key = taskId?.toLowerCase() ?? '';
+            const open = !collapsedTaskGroups[key];
+            const label = taskId ?? t('commits.otherCommits');
+            const repoCount = new Set(groupCommits.map((commit) => commit.repoId)).size;
+            return (
+              <div className="commit-task-group" key={key}>
+                <button
+                  type="button"
+                  className="commit-task-group-header"
+                  aria-expanded={open}
+                  title={label}
+                  onClick={() => setCollapsedTaskGroups((prev) => ({ ...prev, [key]: !prev[key] }))}
+                >
+                  <ChevronRight size={12} aria-hidden="true" />
+                  <span className={`commit-task-group-label ${taskId ? 'is-task-id' : ''}`}>
+                    {label}
+                  </span>
+                  <span className="commit-task-group-count">
+                    {repoCount > 1
+                      ? t('commits.taskGroupStats', { repoCount, commitCount: groupCommits.length })
+                      : groupCommits.length}
+                  </span>
+                </button>
+                {open && (
+                  <div className="commit-task-group-items">{groupCommits.map(renderCommit)}</div>
                 )}
-                {commit.filesTruncated && !(active && preview.detail) && (
-                  <div className="commit-tree-hint">{t('commits.moreFiles')}</div>
-                )}
-              </>
-            ),
-          <span className="commit-tree-meta">
-            <span className="commit-tree-repo-label">{repoName}</span>
-            <code>{commit.sha.slice(0, 7)}</code>
-            <time title={new Date(commit.committedAtMs).toISOString()}>
-              {dateFormat.format(commit.committedAtMs)}
-            </time>
-          </span>,
-        );
-      })}
+              </div>
+            );
+          })
+        : commits.map(renderCommit)}
       {state.commitListLoading && (
         <p className="commit-tree-hint" role="status">
           {t('commits.loading')}

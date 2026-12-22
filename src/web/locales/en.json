@@ -373,6 +373,10 @@
     "ariaLabel": "Diff overview"
   },
   "commits": {
+    "filterPlaceholder": "Filter commits or files...",
+    "groupByTaskId": "Group commits by task ID",
+    "otherCommits": "Other commits",
+    "taskGroupStats": "{{repoCount}} repos · {{commitCount}}",
     "wip": "Uncommitted workspace changes",
     "allRepos": "All repositories",
     "filterRepos": "Filter by repository",

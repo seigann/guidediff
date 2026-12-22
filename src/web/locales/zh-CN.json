@@ -362,6 +362,10 @@
     "ariaLabel": "差异缩略图"
   },
   "commits": {
+    "filterPlaceholder": "筛选提交或文件...",
+    "groupByTaskId": "按任务编号归组",
+    "otherCommits": "其他提交",
+    "taskGroupStats": "{{repoCount}} 仓 · {{commitCount}}",
     "wip": "工作区未提交改动",
     "allRepos": "全部仓库",
     "filterRepos": "按仓库筛选",

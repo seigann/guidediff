@@ -11,10 +11,20 @@ describe('stored review preferences', () => {
       sidebarWidth: 264,
       drawerWidth: 356,
       diff: { tabSize: 4, showWhitespace: false },
-      list: { groupBy: 'tree' },
+      list: { groupBy: 'tree', groupCommitsByTaskId: false },
     });
     expect(parsePreferences(null)).toEqual(DEFAULT_PREFERENCES);
     expect(parsePreferences('{')).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it('defaults task grouping off and round-trips the stored boolean', () => {
+    const defaults = parsePreferences(null);
+    expect(defaults.list.groupCommitsByTaskId).toBe(false);
+    const enabled = { ...defaults, list: { ...defaults.list, groupCommitsByTaskId: true } };
+    expect(parsePreferences(JSON.stringify(enabled)).list).toEqual(enabled.list);
+    expect(
+      parsePreferences('{"list":{"groupCommitsByTaskId":"false"}}').list.groupCommitsByTaskId,
+    ).toBe(false);
   });
 
   it('clamps both panel widths at their own limits', () => {

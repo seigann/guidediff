@@ -28,6 +28,7 @@ export interface SidebarListOptions {
   /** Owner-approved default: manual Viewed (false), toggleable ON in List options */
   autoMarkViewed: boolean;
   groupBy: SidebarGroupBy;
+  groupCommitsByTaskId: boolean;
 }
 
 export interface ReviewPreferences {
@@ -70,6 +71,7 @@ export const DEFAULT_PREFERENCES: ReviewPreferences = {
   list: {
     autoMarkViewed: false,
     groupBy: 'kind',
+    groupCommitsByTaskId: false,
   },
 };
 
@@ -95,6 +97,7 @@ export function parsePreferences(raw: string | null): ReviewPreferences {
         ...(parsed.list ?? {}),
         autoMarkViewed: Boolean(parsed.list?.autoMarkViewed ?? false),
         groupBy: parsed.list?.groupBy === 'tree' ? 'tree' : 'kind',
+        groupCommitsByTaskId: parsed.list?.groupCommitsByTaskId === true,
       },
     };
   } catch {

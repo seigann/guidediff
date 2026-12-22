@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { ListTree, X } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -197,7 +197,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <input
               type="text"
               className="vs-search-input"
-              placeholder={t('sidebar.filterPlaceholder')}
+              placeholder={t(
+                commitsOpen ? 'commits.filterPlaceholder' : 'sidebar.filterPlaceholder',
+              )}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               data-testid="sidebar-search-input"
@@ -214,7 +216,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          {!commitsOpen && (
+          {commitsOpen ? (
+            <button
+              type="button"
+              className={`vs-icon-btn vs-sb-more-btn ${listOptions.groupCommitsByTaskId ? 'active' : ''}`}
+              title={t('commits.groupByTaskId')}
+              aria-label={t('commits.groupByTaskId')}
+              aria-pressed={listOptions.groupCommitsByTaskId}
+              onClick={() =>
+                onUpdateListOptions({ groupCommitsByTaskId: !listOptions.groupCommitsByTaskId })
+              }
+            >
+              <ListTree size={14} aria-hidden="true" />
+            </button>
+          ) : (
             <ListOptionsPopover
               open={listMenuOpen}
               menuRef={listMenuRef}
@@ -241,7 +256,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {commitsOpen ? (
-        <CommitTreeList topology={topology} query={searchQuery} onSelectWipFile={onSelectFile} />
+        <CommitTreeList
+          topology={topology}
+          query={searchQuery}
+          groupByTaskId={listOptions.groupCommitsByTaskId}
+          onSelectWipFile={onSelectFile}
+        />
       ) : (
         <div
           className="vs-tree"

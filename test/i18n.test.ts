@@ -63,6 +63,14 @@ describe('web i18n locale dictionaries & detection', () => {
     expect([en.drawer.resize, zhCN.drawer.resize]).toEqual(['Resize drawer', '调整右侧抽屉宽度']);
   });
 
+  it('keeps commit controls symmetric and localizes task group statistics', async () => {
+    expect(Object.keys(en.commits).sort()).toEqual(Object.keys(zhCN.commits).sort());
+    await i18n.changeLanguage('en');
+    expect(i18n.t('commits.taskGroupStats', { repoCount: 2, commitCount: 3 })).toBe('2 repos · 3');
+    await i18n.changeLanguage('zh-CN');
+    expect(i18n.t('commits.taskGroupStats', { repoCount: 2, commitCount: 3 })).toBe('2 仓 · 3');
+  });
+
   it('normalizes Chinese and English locale variants and returns null for unsupported tags', () => {
     expect(normalizeLocale('zh')).toBe('zh-CN');
     expect(normalizeLocale('zh-CN')).toBe('zh-CN');

@@ -625,6 +625,63 @@ body.vs-panel-resizing .vs-app * {
   color: var(--vs-fg-bright);
 }
 
+.commit-task-group {
+  margin-top: 4px;
+}
+
+.commit-task-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--vs-panel-bg);
+  color: var(--vs-fg-muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.commit-task-group-header:hover {
+  background: var(--vs-hover);
+  color: var(--vs-fg-bright);
+}
+
+.commit-task-group-header svg {
+  flex: none;
+}
+
+.commit-task-group-header[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.commit-task-group-label,
+.commit-task-group-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.commit-task-group-label.is-task-id {
+  font-family: var(--vs-mono);
+}
+
+.commit-task-group-count {
+  flex-shrink: 0;
+  max-width: 50%;
+  margin-left: auto;
+  color: var(--vs-fg-dim);
+}
+
+.commit-task-group-items {
+  padding-inline-start: 6px;
+}
+
 .commit-tree-item {
   margin: 2px 0 4px;
   border: 1px solid transparent;
