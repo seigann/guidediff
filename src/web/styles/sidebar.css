@@ -360,26 +360,32 @@ body.vs-panel-resizing .vs-app * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--vs-fg-dim);
+  color: var(--vs-git-letter-color, var(--vs-fg-dim));
 }
 .vs-git-letter-btn:hover {
   background: var(--vs-hover);
 }
 .vs-git-letter-btn.mod,
-.vs-git-letter-btn.status-modified {
-  color: var(--vs-git-mod);
+.vs-git-letter-btn.status-modified,
+.commit-tree-status.status-modified {
+  --vs-git-letter-color: var(--vs-git-mod);
 }
 .vs-git-letter-btn.ok,
 .vs-git-letter-btn.status-added,
-.vs-git-letter-btn.status-untracked {
-  color: var(--vs-diff-add-text);
+.vs-git-letter-btn.status-untracked,
+.commit-tree-status.status-added,
+.commit-tree-status.status-untracked {
+  --vs-git-letter-color: var(--vs-diff-add-text);
 }
-.vs-git-letter-btn.status-deleted {
-  color: var(--vs-diff-del-text);
+.vs-git-letter-btn.status-deleted,
+.commit-tree-status.status-deleted {
+  --vs-git-letter-color: var(--vs-diff-del-text);
 }
 .vs-git-letter-btn.status-renamed,
-.vs-git-letter-btn.status-copied {
-  color: var(--vs-accent-text);
+.vs-git-letter-btn.status-copied,
+.commit-tree-status.status-renamed,
+.commit-tree-status.status-copied {
+  --vs-git-letter-color: var(--vs-accent-text);
 }
 
 /* All changes sidebar tree helpers */
@@ -871,5 +877,12 @@ body.vs-panel-resizing .vs-app * {
 
 .commit-tree-status {
   margin-left: auto;
+  font-family: var(--vs-mono);
   font-size: 11px;
+  font-weight: 600;
+  color: var(--vs-git-letter-color, currentColor);
+}
+
+.commit-tree-file.is-focused .commit-tree-status {
+  color: color-mix(in srgb, var(--vs-git-letter-color, currentColor), currentColor 55%);
 }
