@@ -1,3 +1,4 @@
+import { categorizeFilePath } from './diffParser.js';
 import type { DiffFileSummary, FileCategory } from './types.js';
 
 export interface FileTreeFolderNode {
@@ -202,19 +203,19 @@ export function splitPathParts(filePath: string): { dirPrefix: string; baseName:
   };
 }
 
-/**
- * Group files into Code / Tests / Generated buckets preserving input order.
- */
-export function groupFilesByCategory(
-  files: DiffFileSummary[],
-): Record<FileCategory, DiffFileSummary[]> {
-  const result: Record<FileCategory, DiffFileSummary[]> = {
+export const FILE_CATEGORY_ORDER = ['code', 'test', 'generated'] as const;
+
+/** Group files into category buckets, preserving input order within each bucket. */
+export function groupFilesByCategory<T extends { path: string; category?: FileCategory }>(
+  files: readonly T[],
+): Record<FileCategory, T[]> {
+  const result: Record<FileCategory, T[]> = {
     code: [],
     test: [],
     generated: [],
   };
   for (const f of files) {
-    result[f.category].push(f);
+    result[f.category ?? categorizeFilePath(f.path)].push(f);
   }
   return result;
 }

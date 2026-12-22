@@ -1,4 +1,5 @@
 import type { StoreApi } from 'zustand';
+import { FILE_CATEGORY_ORDER, groupFilesByCategory } from '../../shared/fileTree.js';
 import type {
   CommentSide,
   CommitDiffResponse,
@@ -201,7 +202,14 @@ export function createCommitActions(
       },
     });
     try {
-      const detail = await fetchCommitDiff(get().wsPath, commit.repoId, commit.sha, request.signal);
+      const response = await fetchCommitDiff(
+        get().wsPath,
+        commit.repoId,
+        commit.sha,
+        request.signal,
+      );
+      const groups = groupFilesByCategory(response.files);
+      const detail = { ...response, files: FILE_CATEGORY_ORDER.flatMap((key) => groups[key]) };
       const activeFileId =
         previous && detail.files.some((file) => file.id === previous.activeFileId)
           ? previous.activeFileId

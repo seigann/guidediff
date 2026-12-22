@@ -71,6 +71,18 @@ describe('web i18n locale dictionaries & detection', () => {
     expect(i18n.t('commits.taskGroupStats', { repoCount: 2, commitCount: 3 })).toBe('2 仓 · 3');
   });
 
+  it.each([
+    ['en', ['Code', 'Tests', 'Generated']],
+    ['zh-CN', ['源码', '测试', '生成文件']],
+  ])('localizes the shared file category labels in %s', async (locale, labels) => {
+    await i18n.changeLanguage(locale);
+    expect([
+      i18n.t('sidebar.categoryCode'),
+      i18n.t('sidebar.categoryTests'),
+      i18n.t('sidebar.categoryGenerated'),
+    ]).toEqual(labels);
+  });
+
   it('normalizes Chinese and English locale variants and returns null for unsupported tags', () => {
     expect(normalizeLocale('zh')).toBe('zh-CN');
     expect(normalizeLocale('zh-CN')).toBe('zh-CN');

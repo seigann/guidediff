@@ -50,6 +50,28 @@ describe('categorizeFilePath (Code / Tests / Generated)', () => {
     expect(categorizeFilePath('packages/web/dist/bundle.js')).toBe('generated');
     expect(categorizeFilePath('vendor/lib.min.js')).toBe('generated');
   });
+
+  it('uses the same categories for path-only commit summaries and classified diff files', () => {
+    const paths = [
+      'src\\widget.ts',
+      'src\\__tests__\\widget.SPEC.ts',
+      'src\\__tests__\\widget.snap',
+      'packages\\web\\dist\\bundle.test.js',
+      'pnpm-lock.yaml',
+    ];
+    const summaries = paths.map((path) => ({ path }));
+    const classified = paths.map((path) => makeFile(path));
+    expect(groupFilesByCategory(summaries)).toEqual({
+      code: summaries.slice(0, 1),
+      test: summaries.slice(1, 2),
+      generated: summaries.slice(2),
+    });
+    expect(groupFilesByCategory(classified)).toEqual({
+      code: classified.slice(0, 1),
+      test: classified.slice(1, 2),
+      generated: classified.slice(2),
+    });
+  });
 });
 
 describe('buildCompactedFileTree', () => {

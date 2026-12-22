@@ -652,11 +652,11 @@ body.vs-panel-resizing .vs-app * {
   color: var(--vs-fg-bright);
 }
 
-.commit-task-group-header svg {
+:is(.commit-task-group-header, .commit-tree-category) svg {
   flex: none;
 }
 
-.commit-task-group-header[aria-expanded="true"] svg {
+:is(.commit-task-group-header, .commit-tree-category)[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
 
@@ -701,6 +701,7 @@ body.vs-panel-resizing .vs-app * {
 
 .commit-tree-title,
 .commit-tree-expander,
+.commit-tree-category,
 .commit-tree-file {
   border: 0;
   background: transparent;
@@ -797,6 +798,34 @@ body.vs-panel-resizing .vs-app * {
 
 .commit-tree-item:not(.is-active) .commit-tree-files {
   opacity: 0.76;
+}
+
+.commit-tree-wip-repo {
+  margin: 4px 5px 0 15px;
+  padding-inline-start: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vs-fg-muted);
+  font-size: 11px;
+}
+
+.commit-tree-category {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--vs-fg-muted) 6%, transparent);
+  color: var(--vs-fg-muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+}
+
+.commit-tree-category:hover {
+  background: var(--vs-hover);
 }
 
 .commit-tree-file {

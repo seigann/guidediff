@@ -2,11 +2,16 @@ import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { groupCommitsByTask } from '../../../shared/commitTaskGroup.js';
-import { splitPathParts } from '../../../shared/fileTree.js';
+import {
+  FILE_CATEGORY_ORDER,
+  groupFilesByCategory,
+  splitPathParts,
+} from '../../../shared/fileTree.js';
 import {
   type CommitFileSummary,
   type CommitSummary,
   commitFileId,
+  type FileCategory,
   type WorkspaceTopology,
 } from '../../../shared/types.js';
 import { commitId, commitTreeRowState, orderedCommits } from '../../store/commitPreview.js';
@@ -21,9 +26,15 @@ const statusLetters = {
   untracked: 'U',
 };
 
+const categoryLabels = {
+  code: 'sidebar.categoryCode',
+  test: 'sidebar.categoryTests',
+  generated: 'sidebar.categoryGenerated',
+} as const satisfies Record<FileCategory, string>;
+
 interface TreeFile extends CommitFileSummary {
   id: string;
-  repoName?: string;
+  category?: FileCategory;
 }
 
 export function CommitTreeList({
@@ -40,12 +51,25 @@ export function CommitTreeList({
   const { t, i18n } = useTranslation();
   const state = useReviewStore();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [collapsedTaskGroups, setCollapsedTaskGroups] = useState<Record<string, boolean>>({});
   const filter = state.commitRepoFilter;
   const preview = state.commitPreview;
   const multi = topology.mode === 'multi-repo';
   const needle = query.trim().toLocaleLowerCase();
+  const [searchExpansion, setSearchExpansion] = useState<{
+    needle: string;
+    rows: Record<string, boolean>;
+  }>({ needle, rows: {} });
+  if (searchExpansion.needle !== needle) setSearchExpansion({ needle, rows: {} });
   const matches = (text: string) => text.toLocaleLowerCase().includes(needle);
+  const matchesGenerated = (
+    files: ReadonlyArray<CommitFileSummary & { category?: FileCategory }>,
+  ) => Boolean(needle && groupFilesByCategory(files).generated.some((file) => matches(file.path)));
+  const expansion = (id: string, reveal: boolean) =>
+    reveal ? (searchExpansion.rows[id] ?? true) : expanded[id];
+  const setOpen = (id: string, open: boolean, reveal: boolean) => {
+    if (reveal) setSearchExpansion((prev) => ({ needle, rows: { ...prev.rows, [id]: open } }));
+    else setExpanded((prev) => ({ ...prev, [id]: open }));
+  };
   const repoMatches = (id: string) => !filter || filter === id;
   const repos = state.commitHistory?.repos ?? [];
   const wip =
@@ -56,37 +80,75 @@ export function CommitTreeList({
     ? (preview.focusedFileId ?? preview.activeFileId)
     : (state.focusedFileId ?? state.activeFileId);
 
-  const renderFiles = (
+  const renderFileRows = (
     files: TreeFile[],
     focusedFileId: string | null,
     onSelect: (id: string) => void,
-  ) => (
-    <div className="commit-tree-files">
-      {files.map((file) => {
-        const { baseName, dirPrefix } = splitPathParts(file.path);
-        const parent = dirPrefix.split('/').filter(Boolean).at(-1);
-        const focused = file.id === focusedFileId;
-        return (
-          <button
-            type="button"
-            key={file.id}
-            title={file.path}
-            className={`commit-tree-file ${focused ? 'is-focused' : ''}`}
-            aria-current={focused ? 'location' : undefined}
-            onClick={() => onSelect(file.id)}
-          >
-            {file.repoName && <span className="commit-tree-repo-label">{file.repoName}</span>}
-            <span className="commit-tree-filename">{baseName}</span>
-            {parent && <span className="commit-tree-dir">{parent}</span>}
-            <span className={`commit-tree-status status-${file.status}`}>
-              {statusLetters[file.status]}
-            </span>
-          </button>
-        );
-      })}
-      {files.length === 0 && <div className="commit-tree-hint">{t('commits.noFiles')}</div>}
-    </div>
-  );
+  ) =>
+    files.map((file) => {
+      const { baseName, dirPrefix } = splitPathParts(file.path);
+      const parent = dirPrefix.split('/').filter(Boolean).at(-1);
+      const focused = file.id === focusedFileId;
+      return (
+        <button
+          type="button"
+          key={file.id}
+          title={file.path}
+          className={`commit-tree-file ${focused ? 'is-focused' : ''}`}
+          aria-current={focused ? 'location' : undefined}
+          onClick={() => onSelect(file.id)}
+        >
+          <span className="commit-tree-filename">{baseName}</span>
+          {parent && <span className="commit-tree-dir">{parent}</span>}
+          <span className={`commit-tree-status status-${file.status}`}>
+            {statusLetters[file.status]}
+          </span>
+        </button>
+      );
+    });
+
+  const renderFiles = (
+    id: string,
+    files: TreeFile[],
+    visible: (file: TreeFile) => boolean,
+    focusedFileId: string | null,
+    onSelect: (id: string) => void,
+  ) => {
+    const groups = groupFilesByCategory(files);
+    const hasCategories = groups.test.length > 0 || groups.generated.length > 0;
+    return (
+      <div className="commit-tree-files">
+        {!files.some(visible) && <div className="commit-tree-hint">{t('commits.noFiles')}</div>}
+        {hasCategories
+          ? FILE_CATEGORY_ORDER.map((category) => {
+              const entries = groups[category].filter(visible);
+              if (!entries.length) return null;
+              const reveal =
+                category === 'generated' &&
+                Boolean(needle && entries.some((file) => matches(file.path)));
+              const key = JSON.stringify([id, category]);
+              const open = expansion(key, reveal) ?? category !== 'generated';
+              return (
+                <div key={category}>
+                  <button
+                    type="button"
+                    className="commit-tree-category"
+                    aria-expanded={open}
+                    onClick={() => setOpen(key, !open, reveal)}
+                  >
+                    <ChevronRight size={10} aria-hidden="true" />
+                    <span>
+                      {t(categoryLabels[category])} · {entries.length}
+                    </span>
+                  </button>
+                  {open && renderFileRows(entries, focusedFileId, onSelect)}
+                </div>
+              );
+            })
+          : renderFileRows(groups.code.filter(visible), focusedFileId, onSelect)}
+      </div>
+    );
+  };
 
   const item = (
     id: string,
@@ -95,9 +157,10 @@ export function CommitTreeList({
     activate: () => void,
     render: (focusedFileId: string | null) => React.ReactNode,
     subtitle?: React.ReactNode,
+    reveal = false,
   ) => {
-    const { open, focusedFileId } = commitTreeRowState(active, expanded[id], activeFileId);
-    const toggleExpanded = () => setExpanded((prev) => ({ ...prev, [id]: !(prev[id] ?? active) }));
+    const { open, focusedFileId } = commitTreeRowState(active, expansion(id, reveal), activeFileId);
+    const toggleExpanded = () => setOpen(id, !open, reveal);
     return (
       <div className={`commit-tree-item ${active ? 'is-active' : ''}`} key={id}>
         <div className="commit-tree-heading">
@@ -117,7 +180,10 @@ export function CommitTreeList({
             title={subject}
             onClick={() => {
               if (active) toggleExpanded();
-              else setExpanded((prev) => ({ ...prev, [id]: true }));
+              else {
+                setOpen(id, true, false);
+                if (reveal) setOpen(id, true, true);
+              }
               activate();
             }}
           >
@@ -137,6 +203,9 @@ export function CommitTreeList({
     repos.find((repo) => repo.repoId === commit.repoId)?.repoName ?? commit.repoId;
   const getFiles = (commit: CommitSummary) =>
     preview?.id === commitId(commit) && preview.detail ? preview.detail.files : commit.files;
+  const commitsWithGeneratedMatches = new Set<string>();
+  const visibleWip = wip.filter((file) => repoMatches(file.repoId));
+  const wipMatches = (file: TreeFile) => matches(file.path);
   const matchesCommit = (commit: CommitSummary) =>
     matches(`${commit.subject} ${commit.sha} ${getRepoName(commit)}`);
   const commits = orderedCommits(state.commitHistory).filter(
@@ -144,6 +213,9 @@ export function CommitTreeList({
       repoMatches(commit.repoId) &&
       (matchesCommit(commit) || getFiles(commit).some((file) => matches(file.path))),
   );
+  for (const commit of commits) {
+    if (matchesGenerated(getFiles(commit))) commitsWithGeneratedMatches.add(commitId(commit));
+  }
   const grouping = groupByTaskId ? groupCommitsByTask(commits) : null;
   const dateFormat = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: 'short',
@@ -173,13 +245,12 @@ export function CommitTreeList({
         ) : (
           <>
             {renderFiles(
-              getFiles(commit)
-                .filter((file) => subjectMatches || matches(file.path))
-                .map((file) => ({
-                  ...file,
-                  id: commitFileId(commit.repoId, commit.sha, file.path),
-                  repoName: undefined,
-                })),
+              id,
+              getFiles(commit).map((file) => ({
+                ...file,
+                id: commitFileId(commit.repoId, commit.sha, file.path),
+              })),
+              (file) => subjectMatches || matches(file.path),
               focusedFileId,
               (fileId) => {
                 if (active && preview.detail) state.selectCommitFile(fileId);
@@ -198,6 +269,7 @@ export function CommitTreeList({
           {dateFormat.format(commit.committedAtMs)}
         </time>
       </span>,
+      commitsWithGeneratedMatches.has(id),
     );
   };
 
@@ -231,22 +303,42 @@ export function CommitTreeList({
         t('commits.wip'),
         state.commitWipActive,
         state.activateWip,
-        (focusedFileId) =>
-          renderFiles(
-            wip
-              .filter((file) => repoMatches(file.repoId) && matches(file.path))
-              .map((file) => ({ ...file, repoName: multi ? file.repoName : undefined })),
-            focusedFileId,
-            selectWip,
-          ),
+        (focusedFileId) => {
+          if (!multi || !visibleWip.some(wipMatches)) {
+            return renderFiles('wip', visibleWip, wipMatches, focusedFileId, selectWip);
+          }
+          return topology.members.map((repo) => {
+            const files = visibleWip.filter((file) => file.repoId === repo.id);
+            if (!files.some(wipMatches)) return null;
+            return (
+              <div key={repo.id}>
+                <div className="commit-tree-wip-repo" title={repo.displayName}>
+                  {repo.displayName}
+                </div>
+                {renderFiles(
+                  JSON.stringify(['wip', repo.id]),
+                  files,
+                  wipMatches,
+                  focusedFileId,
+                  selectWip,
+                )}
+              </div>
+            );
+          });
+        },
         <span className="commit-tree-meta">
           {t('diffCanvas.filesCount', { count: wip.length })}
         </span>,
+        matchesGenerated(visibleWip),
       )}
       {grouping?.hasTaskGroups
         ? grouping.groups.map(({ taskId, commits: groupCommits }) => {
             const key = taskId?.toLowerCase() ?? '';
-            const open = !collapsedTaskGroups[key];
+            const id = `task:${key}`;
+            const reveal = groupCommits.some((commit) =>
+              commitsWithGeneratedMatches.has(commitId(commit)),
+            );
+            const open = expansion(id, reveal) ?? true;
             const label = taskId ?? t('commits.otherCommits');
             const repoCount = new Set(groupCommits.map((commit) => commit.repoId)).size;
             return (
@@ -256,7 +348,7 @@ export function CommitTreeList({
                   className="commit-task-group-header"
                   aria-expanded={open}
                   title={label}
-                  onClick={() => setCollapsedTaskGroups((prev) => ({ ...prev, [key]: !prev[key] }))}
+                  onClick={() => setOpen(id, !open, reveal)}
                 >
                   <ChevronRight size={12} aria-hidden="true" />
                   <span className={`commit-task-group-label ${taskId ? 'is-task-id' : ''}`}>
